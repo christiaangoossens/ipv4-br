@@ -1,1 +1,12 @@
-nat46_prefix: "64:ff9b:1::"
+# Development example; see the README for every option.
+
+# Source prefix for connections to backends; unique per border router
+proxy_source: 64:ff9b:1:1977:54:2001::/96
+
+proxies:
+  # Websites
+  - name: web
+    listen: [192.0.2.100]
+    tls: [443]
+    backends:
+      - 2001:db8::/32

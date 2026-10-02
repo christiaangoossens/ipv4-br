@@ -1,41 +1,113 @@
+// Command ipv4-br is the IPv4 Border Relay for IPv6-only networks.
 package main
 
 import (
+	"context"
 	"flag"
-	"log"
+	"fmt"
+	"log/slog"
+	"maps"
 	"os"
+	"os/signal"
+	"slices"
+	"sync"
+	"syscall"
 
-	"go.yaml.in/yaml/v3"
+	"github.com/christiaangoossens/ipv4-br/config"
 )
 
-// Config struct. Note: Lowercase fields are ignored by parser.
-type config struct {
-	// NAT46 Prefix (not yet net.IP)
-	RawNAT46Prefix string `yaml:"nat46_prefix"`
-}
+// service is one part of ipv4-br that -run can select. It returns nil once ctx ends, or an error when it fails.
+type service func(ctx context.Context, cfg *config.Config) error
+
+// services lists every part by name. The proxy arrives in phase 1 and SIIT in phase 5.
+var services = map[string]service{}
 
 func main() {
-	logger := log.New(os.Stdout, "[NAT46-Multitool] ", log.Ldate|log.Ltime)
-
-	// Get config path from CLI flags
-	var configPath string
-	flag.StringVar(&configPath, "config", "/etc/nat46-multitool/config.yaml", "Config path")
+	configPath := flag.String("config", "/etc/ipv4-br/config.yaml", "path to the config file")
+	run := flag.String("run", "all", "what to run: all, or one service name")
+	logLevel := flag.String("log-level", "info", "minimum log level: debug, info, warn or error")
 	flag.Parse()
 
-	// Open the YAML configuration file.
-	data, err := os.ReadFile(configPath)
+	if err := setupLogging(*logLevel); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+
+	cfg, err := config.Load(*configPath)
 	if err != nil {
-		logger.Fatal(err)
+		slog.Error("loading config", "error", err)
+		os.Exit(1)
 	}
 
-	// Application config
-	var cfg config
-
-	// Decode YAML content into the config struct.
-	if err := yaml.Unmarshal(data, &cfg); err != nil {
-		logger.Fatalf("Error decoding YAML: %v", err)
+	selected, err := selectServices(*run)
+	if err != nil {
+		slog.Error("selecting services", "error", err)
+		os.Exit(2)
 	}
 
-	// Demo!
-	logger.Printf("Complete! %s", cfg.RawNAT46Prefix)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	if err := runServices(ctx, cfg, selected); err != nil {
+		slog.Error("stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+// setupLogging sends logs at level and above to stderr, where systemd collects them.
+func setupLogging(level string) error {
+	var minimum slog.Level
+	if err := minimum.UnmarshalText([]byte(level)); err != nil {
+		return fmt.Errorf("-log-level: %w", err)
+	}
+
+	handler := slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: minimum})
+	slog.SetDefault(slog.New(handler))
+
+	return nil
+}
+
+// selectServices returns the services that the -run flag names: all of them, or one by name.
+func selectServices(run string) (map[string]service, error) {
+	if run == "all" {
+		if len(services) == 0 {
+			return nil, fmt.Errorf("no services are available yet")
+		}
+
+		return services, nil
+	}
+
+	selected, found := services[run]
+	if !found {
+		return nil, fmt.Errorf("unknown service %q, available: %v", run, slices.Sorted(maps.Keys(services)))
+	}
+
+	return map[string]service{run: selected}, nil
+}
+
+// runServices runs the selected services side by side. The first failure stops all of them.
+func runServices(ctx context.Context, cfg *config.Config, selected map[string]service) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	var (
+		wg          sync.WaitGroup
+		failureOnce sync.Once
+		failure     error
+	)
+
+	for name, run := range selected {
+		wg.Go(func() {
+			slog.Info("starting", "service", name)
+
+			if err := run(ctx, cfg); err != nil {
+				failureOnce.Do(func() { failure = fmt.Errorf("%s: %w", name, err) })
+				cancel()
+			}
+		})
+	}
+
+	wg.Wait()
+
+	return failure
 }

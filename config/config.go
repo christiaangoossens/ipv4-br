@@ -1,0 +1,91 @@
+// Package config loads and validates the ipv4-br configuration file.
+package config
+
+import (
+	"bytes"
+	"fmt"
+	"net/netip"
+	"os"
+
+	"go.yaml.in/yaml/v3"
+)
+
+// Defaults for the optional limits.
+const (
+	DefaultMaxConnections = 10000
+	DefaultMaxPerClient   = 64
+)
+
+// Config is the whole configuration file.
+type Config struct {
+	// Resolver is the DNS server for backend lookups. The zero value means the system resolver.
+	Resolver netip.AddrPort `yaml:"resolver"`
+
+	// ProxySource is the /96 that embeds client IPv4 addresses. It is unique per border router.
+	ProxySource netip.Prefix `yaml:"proxy_source"`
+
+	Proxies []Proxy `yaml:"proxies"`
+	Limits  Limits  `yaml:"limits"`
+}
+
+// Proxy is one name-based proxy: a set of listen addresses and ports with the backends they may reach.
+type Proxy struct {
+	Name   string       `yaml:"name"`
+	Listen []netip.Addr `yaml:"listen"`
+	TLS    []uint16     `yaml:"tls"`
+
+	// Backends must resolve into one of these prefixes.
+	Backends []netip.Prefix `yaml:"backends"`
+
+	// Hostnames optionally restricts the accepted names: exact names or "*.example.com" patterns.
+	Hostnames []string `yaml:"hostnames"`
+
+	// DefaultHostname is used for clients that send no server name.
+	DefaultHostname string `yaml:"default_hostname"`
+}
+
+// Limits caps the resources clients can take.
+type Limits struct {
+	MaxConnections int `yaml:"max_connections"`
+	MaxPerClient   int `yaml:"max_per_client"`
+}
+
+// Load reads and validates the configuration file at path.
+func Load(path string) (*Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+
+	return Parse(data)
+}
+
+// Parse decodes and validates a configuration. Unknown fields are an error, so typos never pass silently.
+func Parse(data []byte) (*Config, error) {
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true)
+
+	var cfg Config
+	if err := decoder.Decode(&cfg); err != nil {
+		return nil, fmt.Errorf("decoding config: %w", err)
+	}
+
+	cfg.applyDefaults()
+
+	if err := cfg.validate(); err != nil {
+		return nil, err
+	}
+
+	return &cfg, nil
+}
+
+// applyDefaults fills in the optional settings that were left out.
+func (cfg *Config) applyDefaults() {
+	if cfg.Limits.MaxConnections == 0 {
+		cfg.Limits.MaxConnections = DefaultMaxConnections
+	}
+
+	if cfg.Limits.MaxPerClient == 0 {
+		cfg.Limits.MaxPerClient = DefaultMaxPerClient
+	}
+}

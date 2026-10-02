@@ -1,17 +1,32 @@
-# NAT46 Multitool
+# ipv4-br
 
-Linux daemon to perform different types of NAT46 (IPv4 to IPv6) translation. Inspired by snid (https://github.com/AGWA/snid/).
+IPv4 Border Relay for IPv6-only networks: a Linux daemon that gives an IPv6-only network an IPv4 front door
+([RFC 6144](https://www.rfc-editor.org/rfc/rfc6144) Scenario 2, "an IPv4 Internet to an IPv6 network").
+Every part translates IPv4 clients into IPv6 (NAT46):
 
-Provides:
-
-- HTTP backend (determine which host to forward to by DNS request based on 'Host' header in request)
-- SNI backend (determine which host to forward to by DNS request based on TLS SNI)
-- Full IP backend (forwards all ports on a certain IPv4 address to a mapped IPv6 address in the config)
+- **Name-based proxy:** reads the server name from the TLS ClientHello, looks up its AAAA record and forwards
+  the connection to that IPv6 backend, from a source address that embeds the client's IPv4 address.
+- **HTTP proxy:** the same, based on the `Host` header (planned).
+- **SIIT-DC Border Relay** ([RFC 7755](https://www.rfc-editor.org/rfc/rfc7755)): stateless translation of whole
+  IPv4 addresses to IPv6 addresses (planned).
 
 ## Usage
 
-Run the binary with the `config` flag to specify your config file location. Config file location defaults to `/etc/nat46-multitool/config.yaml`
+Run the binary with `-config` to point to the config file. The default is `/etc/ipv4-br/config.yaml`.
+
+Other flags:
+
+- `-run`: `all` (default) or the name of one service, so each service can run as its own systemd unit.
+- `-log-level`: `debug`, `info` (default), `warn` or `error`.
 
 ### Development
 
-Run with `go run . --config=./config.yaml`
+Run with `go run . -config ./config.yaml`.
+
+## Based on
+
+- [AGWA/snid](https://github.com/AGWA/snid) (MIT): the NAT46 proxy design.
+
+## License
+
+MIT, see [LICENSE.md](LICENSE.md).
