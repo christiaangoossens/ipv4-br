@@ -5,8 +5,8 @@ import (
 	"syscall"
 )
 
-// SourceAddr embeds the IPv4 address client in the last 32 bits of the /96 prefix.
-func SourceAddr(prefix netip.Prefix, client netip.Addr) netip.Addr {
+// sourceAddr embeds the IPv4 address client in the last 32 bits of the /96 prefix.
+func sourceAddr(prefix netip.Prefix, client netip.Addr) netip.Addr {
 	address := prefix.Addr().As16()
 	clientBytes := client.Unmap().As4()
 

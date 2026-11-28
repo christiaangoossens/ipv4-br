@@ -14,7 +14,8 @@ import (
 // ErrNotIPv4Client means the client did not connect over IPv4, so there is no address to embed.
 var ErrNotIPv4Client = errors.New("client is not an IPv4 client")
 
-const defaultTimeout = 5 * time.Second
+// dialTimeout is how long connecting to a backend may take.
+const dialTimeout = 5 * time.Second
 
 // Dialer connects to backends from a NAT46 source address: Source with the client's IPv4 address in
 // the last 32 bits, and the client's own source port where possible.
@@ -22,10 +23,10 @@ type Dialer struct {
 	Source   netip.Prefix
 	Policy   Policy
 	Resolver *net.Resolver
-	Timeout  time.Duration
 }
 
-// DialTCP connects to the IPv6 addresses of hostname on port, trying each one the policy allows.
+// DialTCP connects to the IPv6 addresses of hostname on port, trying each one the policy allows. Hostname
+// must be a DNS name, not an IP address.
 //
 // Keeping the client's source port is best effort. It collides when the same client address and port
 // already has a connection to the same backend, for example behind CGNAT or while the previous
@@ -36,8 +37,10 @@ func (dialer *Dialer) DialTCP(ctx context.Context, hostname string, client netip
 		return nil, fmt.Errorf("%w: %v", ErrNotIPv4Client, client)
 	}
 
-	source := netip.AddrPortFrom(SourceAddr(dialer.Source, clientAddr), client.Port())
-	target := net.JoinHostPort(fullyQualified(hostname), strconv.Itoa(int(port)))
+	source := netip.AddrPortFrom(sourceAddr(dialer.Source, clientAddr), client.Port())
+
+	// The root dot makes the name fully qualified, so resolv.conf search domains never apply to it.
+	target := net.JoinHostPort(hostname+".", strconv.Itoa(int(port)))
 
 	conn, err := dialer.dialTCP(ctx, source, target)
 	if errors.Is(err, syscall.EADDRINUSE) || errors.Is(err, syscall.EADDRNOTAVAIL) {
@@ -50,7 +53,7 @@ func (dialer *Dialer) DialTCP(ctx context.Context, hostname string, client netip
 // dialTCP connects to target from the source address and port.
 func (dialer *Dialer) dialTCP(ctx context.Context, source netip.AddrPort, target string) (*net.TCPConn, error) {
 	netDialer := net.Dialer{
-		Timeout:   dialer.timeout(),
+		Timeout:   dialTimeout,
 		LocalAddr: net.TCPAddrFromAddrPort(source),
 		Resolver:  dialer.Resolver,
 		Control:   dialer.control,
@@ -62,15 +65,6 @@ func (dialer *Dialer) dialTCP(ctx context.Context, source netip.AddrPort, target
 	}
 
 	return conn.(*net.TCPConn), nil
-}
-
-// timeout returns the connect timeout, with a default when none is set.
-func (dialer *Dialer) timeout() time.Duration {
-	if dialer.Timeout == 0 {
-		return defaultTimeout
-	}
-
-	return dialer.Timeout
 }
 
 // control runs for every address the dialer tries, before the socket binds or connects. It enforces

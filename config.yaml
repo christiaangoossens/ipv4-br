@@ -1,7 +1,7 @@
-# Development example; see the README for every option.
+# Development example; see docs/configuration.md for every option.
 
-# Source prefix for connections to backends; unique per border router
-proxy_source: 64:ff9b:1:1977:54:2001::/96
+# Source prefix for connections to backends; a /96 routed to this host
+proxy_source: 64:ff9b:1::/96
 
 proxies:
   # Websites

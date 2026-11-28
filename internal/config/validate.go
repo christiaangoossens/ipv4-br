@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+
+	"github.com/christiaangoossens/ipv4-br/internal/hostname"
 )
 
 // The embedded client IPv4 address takes the last 32 bits, so source prefixes are always /96.
@@ -28,15 +30,15 @@ func (cfg *Config) validate() error {
 
 // validateSourcePrefix checks that prefix is an IPv6 /96. It may only be left out when it isn't required.
 func validateSourcePrefix(prefix netip.Prefix, required bool) error {
-	if !prefix.IsValid() && required {
-		return fmt.Errorf("missing")
-	}
-
 	if !prefix.IsValid() {
+		if required {
+			return fmt.Errorf("missing")
+		}
+
 		return nil
 	}
 
-	if err := validatePrefixes([]netip.Prefix{prefix}); err != nil {
+	if err := validatePrefix(prefix); err != nil {
 		return err
 	}
 
@@ -63,7 +65,7 @@ func validateProxies(proxies []Proxy) error {
 			return fmt.Errorf("proxy %s: %w", proxy.Name, err)
 		}
 
-		for _, listener := range proxy.listeners() {
+		for _, listener := range proxy.Listeners() {
 			other, taken := listeners[listener]
 			if taken && other == proxy.Name {
 				return fmt.Errorf("proxy %s: %v is listed twice", proxy.Name, listener)
@@ -92,11 +94,11 @@ func validateProxy(proxy Proxy) error {
 		}
 	}
 
-	if len(proxy.TLS) == 0 {
+	if len(proxy.TLSPorts) == 0 {
 		return fmt.Errorf("needs at least one port")
 	}
 
-	if slices.Contains(proxy.TLS, 0) {
+	if slices.Contains(proxy.TLSPorts, 0) {
 		return fmt.Errorf("port 0 is not a valid port")
 	}
 
@@ -105,7 +107,7 @@ func validateProxy(proxy Proxy) error {
 	}
 
 	for _, pattern := range proxy.Hostnames {
-		if err := checkHostnamePattern(pattern); err != nil {
+		if err := hostname.CheckPattern(pattern); err != nil {
 			return fmt.Errorf("hostnames: %q %w", pattern, err)
 		}
 	}
@@ -114,52 +116,42 @@ func validateProxy(proxy Proxy) error {
 		return nil
 	}
 
-	if err := checkHostname(proxy.DefaultHostname); err != nil {
+	if err := hostname.Check(proxy.DefaultHostname); err != nil {
 		return fmt.Errorf("default_hostname: %q %w", proxy.DefaultHostname, err)
 	}
 
 	return nil
 }
 
-// validateBackends checks that there is at least one backend prefix and that none of them is ::/0.
+// validateBackends checks that there is at least one backend prefix, and that each is a valid prefix narrower
+// than ::/0.
 func validateBackends(backends []netip.Prefix) error {
 	if len(backends) == 0 {
 		return fmt.Errorf("needs at least one prefix")
 	}
 
 	for _, prefix := range backends {
-		if prefix.IsValid() && prefix.Bits() == 0 {
+		if err := validatePrefix(prefix); err != nil {
+			return err
+		}
+
+		if prefix.Bits() == 0 {
 			return fmt.Errorf("%v would allow the whole internet, list your announced prefixes instead", prefix)
-		}
-	}
-
-	return validatePrefixes(backends)
-}
-
-// validatePrefixes checks that every prefix is an IPv6 prefix without bits set after its length.
-func validatePrefixes(prefixes []netip.Prefix) error {
-	for _, prefix := range prefixes {
-		if !prefix.Addr().Is6() || prefix.Addr().Is4In6() {
-			return fmt.Errorf("%v is not an IPv6 prefix", prefix)
-		}
-
-		if prefix.Masked() != prefix {
-			return fmt.Errorf("%v has bits set after the prefix length", prefix)
 		}
 	}
 
 	return nil
 }
 
-// listeners lists every address and port this proxy listens on.
-func (proxy Proxy) listeners() []netip.AddrPort {
-	var listeners []netip.AddrPort
-
-	for _, address := range proxy.Listen {
-		for _, port := range proxy.TLS {
-			listeners = append(listeners, netip.AddrPortFrom(address, port))
-		}
+// validatePrefix checks that prefix is an IPv6 prefix without bits set after its length.
+func validatePrefix(prefix netip.Prefix) error {
+	if !prefix.Addr().Is6() || prefix.Addr().Is4In6() {
+		return fmt.Errorf("%v is not an IPv6 prefix", prefix)
 	}
 
-	return listeners
+	if prefix.Masked() != prefix {
+		return fmt.Errorf("%v has bits set after the prefix length", prefix)
+	}
+
+	return nil
 }

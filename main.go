@@ -13,14 +13,17 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/christiaangoossens/ipv4-br/config"
+	"github.com/christiaangoossens/ipv4-br/internal/config"
+	"github.com/christiaangoossens/ipv4-br/internal/proxy"
 )
 
 // service is one part of ipv4-br that -run can select. It returns nil once ctx ends, or an error when it fails.
 type service func(ctx context.Context, cfg *config.Config) error
 
-// services lists every part by name. The proxy arrives in phase 1 and SIIT in phase 5.
-var services = map[string]service{}
+// services lists every part by name.
+var services = map[string]service{
+	"proxy": proxy.Run,
+}
 
 func main() {
 	configPath := flag.String("config", "/etc/ipv4-br/config.yaml", "path to the config file")
@@ -70,10 +73,6 @@ func setupLogging(level string) error {
 // selectServices returns the services that the -run flag names: all of them, or one by name.
 func selectServices(run string) (map[string]service, error) {
 	if run == "all" {
-		if len(services) == 0 {
-			return nil, fmt.Errorf("no services are available yet")
-		}
-
 		return services, nil
 	}
 

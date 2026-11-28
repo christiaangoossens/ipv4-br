@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/christiaangoossens/ipv4-br/config"
+	"github.com/christiaangoossens/ipv4-br/internal/config"
 )
 
 func TestRunServicesStopsAllOnFailure(t *testing.T) {

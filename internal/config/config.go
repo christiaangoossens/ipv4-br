@@ -13,7 +13,7 @@ import (
 // Defaults for the optional limits.
 const (
 	DefaultMaxConnections = 10000
-	DefaultMaxPerClient   = 64
+	DefaultMaxPerClient   = 1000
 )
 
 // Config is the whole configuration file.
@@ -21,18 +21,21 @@ type Config struct {
 	// Resolver is the DNS server for backend lookups. The zero value means the system resolver.
 	Resolver netip.AddrPort `yaml:"resolver"`
 
-	// ProxySource is the /96 that embeds client IPv4 addresses. It is unique per border router.
+	// ProxySource is the /96 that embeds client IPv4 addresses. It is unique per host running the proxy.
 	ProxySource netip.Prefix `yaml:"proxy_source"`
 
+	// Proxies are the name-based proxies to run.
 	Proxies []Proxy `yaml:"proxies"`
-	Limits  Limits  `yaml:"limits"`
+
+	// Limits caps the connections over all proxies.
+	Limits Limits `yaml:"limits"`
 }
 
 // Proxy is one name-based proxy: a set of listen addresses and ports with the backends they may reach.
 type Proxy struct {
-	Name   string       `yaml:"name"`
-	Listen []netip.Addr `yaml:"listen"`
-	TLS    []uint16     `yaml:"tls"`
+	Name     string       `yaml:"name"`
+	Listen   []netip.Addr `yaml:"listen"`
+	TLSPorts []uint16     `yaml:"tls"`
 
 	// Backends must resolve into one of these prefixes.
 	Backends []netip.Prefix `yaml:"backends"`
@@ -77,6 +80,19 @@ func Parse(data []byte) (*Config, error) {
 	}
 
 	return &cfg, nil
+}
+
+// Listeners lists every address and port this proxy listens on.
+func (proxy Proxy) Listeners() []netip.AddrPort {
+	var listeners []netip.AddrPort
+
+	for _, address := range proxy.Listen {
+		for _, port := range proxy.TLSPorts {
+			listeners = append(listeners, netip.AddrPortFrom(address, port))
+		}
+	}
+
+	return listeners
 }
 
 // applyDefaults fills in the optional settings that were left out.

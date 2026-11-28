@@ -1,0 +1,92 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v7
+
+    - name: Set up Go
+      uses: actions/setup-go@v7
+      with:
+        go-version-file: go.mod
+
+    - name: Check formatting
+      run: test -z "$(gofmt -l .)"
+
+    - name: Vet
+      run: go vet ./...
+
+    - name: Staticcheck
+      run: go run honnef.co/go/tools/cmd/staticcheck@latest ./...
+
+    - name: Unit tests
+      run: go test -v ./...
+
+    - name: Fuzz the ClientHello parser
+      run: go test -run '^$' -fuzz FuzzReadServerName -fuzztime 30s ./internal/clienthello
+
+    - name: Check for known vulnerabilities
+      run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  integration:
+    name: Integration tests
+    # Runs as root in a privileged container instead of using sudo. On the runner itself, Ubuntu's AppArmor blocks the
+    # user namespace the test creates.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container:
+      image: debian:trixie
+      options: --privileged
+
+    steps:
+    - name: Install iproute2
+      env:
+        DEBIAN_FRONTEND: noninteractive
+      run: apt-get update && apt-get install -y --no-install-recommends ca-certificates iproute2
+
+    - name: Checkout code
+      uses: actions/checkout@v7
+
+    - name: Set up Go
+      uses: actions/setup-go@v7
+      with:
+        go-version-file: go.mod
+
+    - name: Integration tests
+      run: ./scripts/integration-test.sh
+
+  build:
+    name: Build and upload binary for amd64
+    needs: [unit, integration]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v7
+
+    - name: Set up Go
+      uses: actions/setup-go@v7
+      with:
+        go-version-file: go.mod
+
+    - name: Build
+      run: CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o ipv4-br
+
+    - name: Upload binary as artifact
+      uses: actions/upload-artifact@v7
+      with:
+        name: ipv4-br-amd64
+        path: ipv4-br

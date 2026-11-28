@@ -1,0 +1,120 @@
+# Deployment
+
+## How the proxy works
+
+Say a visitor with IPv4 address `192.0.2.1` opens `https://www.example.com`, and that name has an A record
+pointing to the proxy. This is what happens:
+
+1. The visitor connects to the proxy, for example on `192.0.2.100:443`.
+2. The proxy reads the first TLS message (the ClientHello) to see which website the visitor wants:
+   `www.example.com`.
+3. It looks up the IPv6 address (AAAA record) of that name, and checks that it's one of your servers.
+4. It opens a connection to that server over IPv6, and passes everything through in both directions.
+
+The proxy never decrypts anything. The TLS connection runs from the visitor all the way to your server, so
+your certificates stay on your servers.
+
+Your server sees the visitor's IPv4 address too: the proxy connects from an IPv6 address that has it built in.
+With `proxy_source: 64:ff9b:1::/96`, the visitor `192.0.2.1` shows up as `64:ff9b:1::c000:201` (`c000:201` is
+`192.0.2.1` written in hex).
+
+## Choosing a source prefix
+
+`proxy_source` is the block of IPv6 addresses the proxy connects from. Your servers send their replies to
+these addresses, so the block has to be routed back to the proxy host.
+
+You have two good options:
+
+- **Use the prefix that's meant for this:** `64:ff9b:1::/48` is reserved for translation within your own
+  network (RFC 8215). The public internet filters it out, so it can't leak. Pick a /96 in it that you don't use
+  for anything else, for example `64:ff9b:1::/96`.
+- **Use your own addresses:** any /96 that you route to the proxy host works just as well.
+
+See [Backend requirements](backends.md) for what your servers need to do with these addresses.
+
+## Setting up the host
+
+The proxy doesn't change your network settings. You set up these three things yourself, with your normal
+network configuration:
+
+1. **The listen addresses**, on a network interface or on `lo`.
+2. **A local route for `proxy_source`**, so the host accepts the replies from your servers:
+
+   ```sh
+   ip -6 route add local 64:ff9b:1::/96 dev lo
+   ```
+
+3. **A route for `proxy_source` to this host** in the network your servers are in.
+
+It doesn't matter which starts first: the proxy can bind to addresses that aren't there yet.
+
+## Running on several hosts
+
+You can run the proxy on several hosts with the same listen address (anycast), because the hosts don't need to
+share anything. Two things to keep in mind:
+
+- **Give each host its own `proxy_source`**, and route it to that host. That way, replies from your servers
+  always go back to the host that holds the connection. The rest of the config can be identical.
+- **A connection stays on the host it started on**, as long as the routing doesn't change. If it does change
+  halfway through, the connection breaks and the visitor has to reconnect. That's true for any anycast service.
+
+## Running it with systemd
+
+Build a single binary that runs anywhere:
+
+```sh
+CGO_ENABLED=0 go build -trimpath
+```
+
+The proxy runs fine as a normal user. The only special right it needs is the one to listen on ports below 1024,
+such as 443. This unit gives it exactly that, and locks the rest down:
+
+```ini
+[Unit]
+Description=ipv4-br proxy
+After=network-online.target
+
+[Service]
+User=ipv4-br
+ExecStart=/usr/local/bin/ipv4-br -config /etc/ipv4-br/config.yaml -run proxy
+Restart=always
+
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+MemoryDenyWriteExecute=yes
+LockPersonality=yes
+
+# Each connection uses about 6 open files, so keep this at about 6 × max_connections
+LimitNOFILE=65536
+
+# Leave CPU and memory for everything else on the host
+CPUQuota=200%
+CPUWeight=50
+MemoryMax=1G
+
+[Install]
+WantedBy=multi-user.target
+```
+
+## Protecting the host
+
+The proxy protects itself a bit:
+
+- It limits the number of connections, in total and per visitor (see `limits` in the
+  [configuration](configuration.md)).
+- Visitors get 5 seconds to send their ClientHello, or the proxy hangs up.
+
+For more protection against floods, also rate-limit new connections in your firewall (for example with
+nftables), before they reach the proxy.

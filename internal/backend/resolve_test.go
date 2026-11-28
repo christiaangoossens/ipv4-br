@@ -6,24 +6,10 @@ import (
 	"testing"
 )
 
-func TestFullyQualified(t *testing.T) {
-	tests := map[string]string{
-		"intranet":         "intranet.",
-		"www.example.com":  "www.example.com.",
-		"www.example.com.": "www.example.com.",
-		"2001:db8::1":      "2001:db8::1",
-		"fe80::1%eth0":     "fe80::1%eth0",
-	}
-
-	for hostname, want := range tests {
-		if got := fullyQualified(hostname); got != want {
-			t.Errorf("fullyQualified(%q) = %q, want %q", hostname, got, want)
-		}
-	}
-}
-
 // startFakeDNS answers every query with a single AAAA record for answer, and returns its address.
 func startFakeDNS(t *testing.T, answer netip.Addr) netip.AddrPort {
+	t.Helper()
+
 	conn, err := net.ListenUDP("udp", net.UDPAddrFromAddrPort(netip.MustParseAddrPort("127.0.0.1:0")))
 	if err != nil {
 		t.Fatalf("listen: %v", err)

@@ -1,0 +1,74 @@
+# Configuration
+
+The proxy reads `/etc/ipv4-br/config.yaml` by default. It's strict: a misspelled option stops it from starting,
+so a typo never goes unnoticed.
+
+This example shows every option:
+
+```yaml
+# Optional: the DNS server used to look up your servers. Without it, the system's resolver is used.
+# Quote it, and don't use a DNS64 server here.
+resolver: "[2001:db8::53]:53"
+
+# The IPv6 addresses the proxy connects from; see Deployment
+proxy_source: 64:ff9b:1::/96
+
+proxies:
+  # Websites
+  - name: web
+    listen: [192.0.2.100]
+    tls: [443]
+    backends:
+      - 2001:db8:aaaa:100::/56
+
+  # Mail, only for the mail server
+  - name: mail
+    listen: [192.0.2.101]
+    tls: [465, 993, 995]
+    backends:
+      - 2001:db8:aaaa:25::/64
+    # Optional: only allow these names. "*.example.com" allows every name ending in .example.com.
+    hostnames:
+      - mail.example.com
+    # Optional: the name to use when a visitor doesn't send one
+    default_hostname: mail.example.com
+
+# Optional: connection limits, shown here with their defaults
+limits:
+  max_connections: 10000
+  # Per IPv4 address. Everyone behind the same home router or carrier NAT shares one address.
+  max_per_client: 1000
+```
+
+When you run the proxy on several hosts, only `proxy_source` is different per host (see
+[Deployment](deployment.md#running-on-several-hosts)).
+
+## Backends
+
+`backends` lists where your servers are. The proxy only connects to addresses in these ranges, so that nobody
+can use it to reach other places.
+
+**Only list the networks your servers are in.** Never list a NAT64 prefix. Anyone can create a DNS record that
+points into it, and then the proxy would happily take them anywhere on the IPv4 internet.
+
+As an extra safety net, the proxy always refuses special addresses, whatever `backends` says: loopback,
+link-local, multicast, NAT64 prefixes (`64:ff9b::/96` and `64:ff9b:1::/48`), and tunnel addresses (Teredo,
+6to4 and SRv6).
+
+## Server names
+
+The proxy only accepts real hostnames. A visitor gets a TLS error (`unrecognized_name`) when they:
+
+- send an IP address instead of a name;
+- ask for a name that `hostnames` doesn't allow;
+- send no name at all, and there's no `default_hostname`.
+
+## Command-line options
+
+- `-config`: where the config file is.
+- `-run`: which part to run, `all` (the default) or `proxy`. This lets you give each part its own systemd
+  service.
+- `-log-level`: how much to log: `debug`, `info` (the default), `warn` or `error`.
+
+  At `info`, every connection is logged with the visitor's address, the website name and the server it went
+  to. If you'd rather not keep that, use `error`.

@@ -8,7 +8,7 @@ import (
 
 const validConfig = `
 resolver: "[2001:db8::53]:53"
-proxy_source: 64:ff9b:1:1977:54:2001::/96
+proxy_source: 64:ff9b:1:6449:6:2001::/96
 
 proxies:
   - name: web
@@ -38,7 +38,7 @@ func TestParseValid(t *testing.T) {
 	if want := netip.MustParseAddrPort("[2001:db8::53]:53"); cfg.Resolver != want {
 		t.Errorf("Resolver = %v, want %v", cfg.Resolver, want)
 	}
-	if want := netip.MustParsePrefix("64:ff9b:1:1977:54:2001::/96"); cfg.ProxySource != want {
+	if want := netip.MustParsePrefix("64:ff9b:1:6449:6:2001::/96"); cfg.ProxySource != want {
 		t.Errorf("ProxySource = %v, want %v", cfg.ProxySource, want)
 	}
 	if len(cfg.Proxies) != 2 {
@@ -46,7 +46,7 @@ func TestParseValid(t *testing.T) {
 	}
 
 	mail := cfg.Proxies[1]
-	if mail.Name != "mail" || len(mail.TLS) != 2 || mail.TLS[1] != 993 {
+	if mail.Name != "mail" || len(mail.TLSPorts) != 2 || mail.TLSPorts[1] != 993 {
 		t.Errorf("mail proxy parsed wrong: %+v", mail)
 	}
 	if mail.DefaultHostname != "mail.example.com" {
@@ -81,6 +81,12 @@ func TestParseOptionalResolver(t *testing.T) {
 	}
 }
 
+func TestLoadExampleConfig(t *testing.T) {
+	if _, err := Load("../../config.yaml"); err != nil {
+		t.Errorf("the example config.yaml: %v", err)
+	}
+}
+
 func TestParseInvalid(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -88,9 +94,9 @@ func TestParseInvalid(t *testing.T) {
 		wantErr string
 	}{
 		{"unknown field", [2]string{"proxies:", "unknown: 1\nproxies:"}, "unknown"},
-		{"source not /96", [2]string{"2001::/96", "2001::/80"}, "proxy_source"},
-		{"source is IPv4", [2]string{"64:ff9b:1:1977:54:2001::/96", "192.0.2.0/24"}, "proxy_source"},
-		{"source has host bits", [2]string{"64:ff9b:1:1977:54:2001::/96", "64:ff9b:1:1977:54:2001::1/96"}, "proxy_source"},
+		{"source not /96", [2]string{"64:ff9b:1:6449:6:2001::/96", "64:ff9b:1:6449:6::/80"}, "proxy_source"},
+		{"source is IPv4", [2]string{"64:ff9b:1:6449:6:2001::/96", "192.0.2.0/24"}, "proxy_source"},
+		{"source has host bits", [2]string{"64:ff9b:1:6449:6:2001::/96", "64:ff9b:1:6449:6:2001::1/96"}, "proxy_source"},
 		{"IPv6 listen address", [2]string{"[192.0.2.100]", "[2001:db8::100]"}, "listen"},
 		{"no listen address", [2]string{"listen: [192.0.2.100]", "listen: []"}, "listen"},
 		{"no ports", [2]string{"tls: [443]", "tls: []"}, "port"},
@@ -141,7 +147,7 @@ func TestParseDuplicateListenPort(t *testing.T) {
 }
 
 func TestParseProxySourceWithoutProxies(t *testing.T) {
-	_, err := Parse([]byte("proxy_source: 64:ff9b:1:1977:54::/80\n"))
+	_, err := Parse([]byte("proxy_source: 64:ff9b:1:6449:6::/80\n"))
 
 	if err == nil || !strings.Contains(err.Error(), "proxy_source") {
 		t.Fatalf("err = %v, want an invalid proxy_source error", err)
@@ -149,7 +155,7 @@ func TestParseProxySourceWithoutProxies(t *testing.T) {
 }
 
 func TestParseNoProxySourceWithProxies(t *testing.T) {
-	data := strings.Replace(validConfig, "proxy_source: 64:ff9b:1:1977:54:2001::/96", "", 1)
+	data := strings.Replace(validConfig, "proxy_source: 64:ff9b:1:6449:6:2001::/96", "", 1)
 
 	_, err := Parse([]byte(data))
 	if err == nil || !strings.Contains(err.Error(), "proxy_source") {

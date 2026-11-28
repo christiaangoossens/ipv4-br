@@ -4,7 +4,6 @@ import (
 	"context"
 	"net"
 	"net/netip"
-	"strings"
 )
 
 // NewResolver returns a resolver that asks server, or the system resolver when server is the zero value.
@@ -23,18 +22,4 @@ func NewResolver(server netip.AddrPort) *net.Resolver {
 			return dialer.DialContext(ctx, network, server.String())
 		},
 	}
-}
-
-// fullyQualified adds the root dot to hostname, so resolv.conf search domains never apply to a client's
-// server name. IP literals are returned unchanged.
-func fullyQualified(hostname string) string {
-	if _, err := netip.ParseAddr(hostname); err == nil {
-		return hostname
-	}
-
-	if strings.HasSuffix(hostname, ".") {
-		return hostname
-	}
-
-	return hostname + "."
 }
