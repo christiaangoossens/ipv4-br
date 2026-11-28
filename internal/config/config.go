@@ -29,6 +29,9 @@ type Config struct {
 
 	// Limits caps the connections over all proxies.
 	Limits Limits `yaml:"limits"`
+
+	// SIIT optionally runs a stateless translator that gives servers their own IPv4 addresses.
+	SIIT *SIIT `yaml:"siit"`
 }
 
 // Proxy is one name-based proxy: a set of listen addresses and ports with the backends they may reach.

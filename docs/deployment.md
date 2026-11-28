@@ -109,6 +109,8 @@ MemoryMax=1G
 WantedBy=multi-user.target
 ```
 
+The SIIT-DC translator runs as a second service with its own unit, see [SIIT-DC](siit.md#running-it-with-systemd).
+
 ## Protecting the host
 
 The proxy protects itself a bit:

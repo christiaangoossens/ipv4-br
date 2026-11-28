@@ -15,6 +15,7 @@ import (
 
 	"github.com/christiaangoossens/ipv4-br/internal/config"
 	"github.com/christiaangoossens/ipv4-br/internal/proxy"
+	"github.com/christiaangoossens/ipv4-br/internal/siitdc"
 )
 
 // service is one part of ipv4-br that -run can select. It returns nil once ctx ends, or an error when it fails.
@@ -23,6 +24,7 @@ type service func(ctx context.Context, cfg *config.Config) error
 // services lists every part by name.
 var services = map[string]service{
 	"proxy": proxy.Run,
+	"siit":  siitdc.Run,
 }
 
 func main() {

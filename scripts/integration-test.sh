@@ -22,9 +22,16 @@ exec unshare $namespaces sh -euc '
 	ip -6 addr add 2001:db8::1/128 dev lo nodad
 	ip -6 route add local 64:ff9b:1:6449:6:2001::/96 dev lo
 
+	# The SIIT translator: the mapped IPv4 address and the SIIT prefix go into its tun device. The 1260 MTU is on the
+	# IPv4 route, because Linux turns IPv6 off on a device with an MTU below 1280.
+	ip tuntap add dev siit0 mode tun
+	ip link set siit0 mtu 1280 up
+	ip route add 198.51.100.10/32 dev siit0 mtu 1260
+	ip -6 route add 64:ff9b:1:6449:6:1000::/96 dev siit0
+
 	hosts=$(mktemp)
 	echo "2001:db8::1 www.example.com" > "$hosts"
 	mount --bind "$hosts" /etc/hosts
 
-	IPV4BR_INTEGRATION=1 go test -count=1 -run TestIntegration -v ./internal/proxy
+	IPV4BR_INTEGRATION=1 go test -count=1 -run TestIntegration -v ./internal/proxy ./internal/siitdc
 '

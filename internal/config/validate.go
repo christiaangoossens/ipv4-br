@@ -25,6 +25,12 @@ func (cfg *Config) validate() error {
 		return fmt.Errorf("limits must not be negative")
 	}
 
+	if cfg.SIIT != nil {
+		if err := cfg.SIIT.validate(cfg.ProxySource); err != nil {
+			return fmt.Errorf("siit: %w", err)
+		}
+	}
+
 	return nil
 }
 

@@ -29,6 +29,15 @@ proxies:
       - mail.example.com
       - "*.mail.example.com"
     default_hostname: mail.example.com
+
+siit:
+  tun: siit0
+  prefix: 64:ff9b:1:6449:6:1000::/96
+  router: 198.51.100.1
+  max_pps: 1000
+  mappings:
+    198.51.100.10: 2001:db8:aaaa::25
+    198.51.100.128/28: 2001:db8:bbbb:64::/124
 `
 
 func TestParseValid(t *testing.T) {
@@ -61,6 +70,14 @@ func TestParseValid(t *testing.T) {
 	}
 	if mail.DefaultHostname != "mail.example.com" {
 		t.Errorf("DefaultHostname = %q", mail.DefaultHostname)
+	}
+
+	translator, err := cfg.SIIT.Translator()
+	if err != nil {
+		t.Fatalf("Translator: %v", err)
+	}
+	if len(translator.EAMTable) != 2 || translator.MTU != 0 || cfg.SIIT.MaxPPS != 1000 {
+		t.Errorf("siit parsed wrong: %+v, %+v", cfg.SIIT, translator)
 	}
 }
 
@@ -131,6 +148,15 @@ func TestParseInvalid(t *testing.T) {
 		{"unquoted resolver", [2]string{`"[2001:db8::53]:53"`, "[2001:db8::53]:53"}, "decoding"},
 		{"duplicate port in one proxy", [2]string{"tls: [465, 993]", "tls: [993, 993]"}, "twice"},
 		{"negative limit", [2]string{"proxies:", "limits:\n  max_connections: -1\nproxies:"}, "negative"},
+		{"no tun", [2]string{"tun: siit0", "tun: \"\""}, "tun"},
+		{"tun name too long", [2]string{"tun: siit0", "tun: siit0123456789ab"}, "tun"},
+		{"SIIT prefix not /96", [2]string{"64:ff9b:1:6449:6:1000::/96", "64:ff9b:1:6449:6::/80"}, "prefix"},
+		{"SIIT prefix overlaps proxy_source", [2]string{"64:ff9b:1:6449:6:1000::/96", "64:ff9b:1:6449:6:2001::/96"}, "proxy_source"},
+		{"router is IPv6", [2]string{"router: 198.51.100.1", "router: 2001:db8::1"}, "router"},
+		{"router inside a mapping", [2]string{"router: 198.51.100.1", "router: 198.51.100.130"}, "router"},
+		{"MTU below 1280", [2]string{"max_pps: 1000", "max_pps: 1000\n  mtu: 1000"}, "MTU"},
+		{"mapping to a smaller IPv6 prefix", [2]string{"2001:db8:bbbb:64::/124", "2001:db8:bbbb:64::/126"}, "mappings"},
+		{"negative max_pps", [2]string{"max_pps: 1000", "max_pps: -1"}, "max_pps"},
 	}
 
 	for _, test := range tests {

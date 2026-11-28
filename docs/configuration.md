@@ -42,6 +42,23 @@ limits:
   max_connections: 10000
   # Per IPv4 address. Everyone behind the same home router or carrier NAT shares one address.
   max_per_client: 1000
+
+# Optional: the SIIT-DC translator, which gives servers their own IPv4 addresses; see SIIT-DC
+siit:
+  # An existing tun device that belongs to the ipv4-br user
+  tun: siit0
+  # The IPv6 /96 that the IPv4 internet appears from; the same on every host
+  prefix: 64:ff9b:1:0:0:1::/96
+  # This host's own IPv4 address, the sender of the translator's ICMP errors; not inside a mapping
+  router: 198.51.100.1
+  # Optional: the largest IPv6 packet the translator sends, at least 1280 (the default)
+  mtu: 1280
+  # Optional: packets per second over all mappings; no cap when left out
+  max_pps: 200000
+  # IPv4 address or prefix: IPv6 address or prefix of the same size or larger
+  mappings:
+    198.51.100.10: 2001:db8:aaaa::25
+    198.51.100.128/28: 2001:db8:bbbb:64::/124
 ```
 
 When you run the proxy on several hosts, only `proxy_source` is different per host (see [Deployment](deployment.md#running-on-several-hosts)).

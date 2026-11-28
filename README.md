@@ -6,11 +6,9 @@ Your servers stay IPv6-only, and IPv4 visitors can still reach them. Your server
 
 It has three parts:
 
-- **Name-based proxy (TLS):** sees which website a visitor asks for, and passes the encrypted connection on to the IPv6 server of that website. It never decrypts anything.
+- **Name-based proxy (TLS, QUIC and DTLS):** sees which website a visitor asks for, and passes the encrypted connection on to the IPv6 server of that website. It never decrypts anything.
 - **HTTP proxy:** the same for plain HTTP, using the `Host` header.
-- **SIIT-DC Border Relay** ([RFC 7755](https://www.rfc-editor.org/rfc/rfc7755)): gives a server its own IPv4 address, for anything that isn't a website, such as mail.
-
-Only the name-based proxy is ready so far.
+- **SIIT-DC Border Relay** ([RFC 7755](https://www.rfc-editor.org/rfc/rfc7755)): gives a server its own IPv4 address, for anything that isn't a website, such as mail. See [SIIT-DC](docs/siit.md).
 
 ## Quick start
 
