@@ -13,11 +13,13 @@ resolver: "[2001:db8::53]:53"
 proxy_source: 64:ff9b:1::/96
 
 proxies:
-  # Websites, over HTTPS and HTTP/3
+  # Websites, over HTTPS, HTTP/3 and plain HTTP
   - name: web
     listen: [192.0.2.100]
     # TCP ports for TLS
     tls: [443]
+    # Optional: TCP ports for plain HTTP, routed by the Host header
+    http: [80]
     # Optional: UDP ports for QUIC (HTTP/3) and DTLS, both on the same ports
     udp: [443]
     backends:

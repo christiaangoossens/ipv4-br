@@ -14,6 +14,7 @@ proxies:
   - name: web
     listen: [192.0.2.100]
     tls: [443]
+    http: [80]
     udp: [443]
     backends:
       - 2001:db8:aaaa::/48
@@ -49,6 +50,9 @@ func TestParseValid(t *testing.T) {
 	web := cfg.Proxies[0]
 	if len(web.UDPPorts) != 1 || web.UDPPorts[0] != 443 {
 		t.Errorf("web UDPPorts = %v, want [443]", web.UDPPorts)
+	}
+	if len(web.HTTPPorts) != 1 || web.HTTPPorts[0] != 80 {
+		t.Errorf("web HTTPPorts = %v, want [80]", web.HTTPPorts)
 	}
 
 	mail := cfg.Proxies[1]
@@ -109,6 +113,8 @@ func TestParseInvalid(t *testing.T) {
 		{"port zero", [2]string{"tls: [443]", "tls: [0]"}, "port"},
 		{"UDP port zero", [2]string{"udp: [443]", "udp: [0]"}, "port"},
 		{"duplicate UDP port", [2]string{"udp: [443]", "udp: [443, 443]"}, "twice"},
+		{"HTTP port zero", [2]string{"http: [80]", "http: [0]"}, "port"},
+		{"same port for TLS and HTTP", [2]string{"http: [80]", "http: [443]"}, "twice"},
 		{"no backends", [2]string{"      - 2001:db8:aaaa:25::/64\n", ""}, "backends"},
 		{"IPv4 backend", [2]string{"2001:db8:aaaa:25::/64", "192.0.2.0/24"}, "backends"},
 		{"backend has host bits", [2]string{"2001:db8:aaaa:25::/64", "2001:db8:aaaa:25::1/64"}, "backends"},

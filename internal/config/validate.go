@@ -66,7 +66,7 @@ func validateProxies(proxies []Proxy) error {
 			return fmt.Errorf("proxy %s: %w", proxy.Name, err)
 		}
 
-		if err := claimListeners(tcpListeners, proxy.Name, proxy.TLSListeners()); err != nil {
+		if err := claimListeners(tcpListeners, proxy.Name, slices.Concat(proxy.TLSListeners(), proxy.HTTPListeners())); err != nil {
 			return err
 		}
 
@@ -109,11 +109,11 @@ func validateProxy(proxy Proxy) error {
 		}
 	}
 
-	if len(proxy.TLSPorts) == 0 && len(proxy.UDPPorts) == 0 {
-		return fmt.Errorf("needs at least one tls or udp port")
+	if len(proxy.TLSPorts) == 0 && len(proxy.HTTPPorts) == 0 && len(proxy.UDPPorts) == 0 {
+		return fmt.Errorf("needs at least one tls, http or udp port")
 	}
 
-	if slices.Contains(proxy.TLSPorts, 0) || slices.Contains(proxy.UDPPorts, 0) {
+	if slices.Contains(proxy.TLSPorts, 0) || slices.Contains(proxy.HTTPPorts, 0) || slices.Contains(proxy.UDPPorts, 0) {
 		return fmt.Errorf("port 0 is not a valid port")
 	}
 

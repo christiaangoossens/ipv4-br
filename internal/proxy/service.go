@@ -60,7 +60,7 @@ func listenAll(ctx context.Context, cfg *config.Config) ([]listener, error) {
 	return listeners, nil
 }
 
-// listenFrontend opens the TLS and QUIC listeners of one proxy. On an error, it returns the ones it opened.
+// listenFrontend opens the listeners of one proxy. On an error, it returns the ones it opened.
 func listenFrontend(ctx context.Context, frontend *frontend, settings config.Proxy) ([]listener, error) {
 	var listeners []listener
 
@@ -71,7 +71,17 @@ func listenFrontend(ctx context.Context, frontend *frontend, settings config.Pro
 		}
 
 		slog.Info("listening", "proxy", frontend.name, "protocol", "tls", "address", address)
-		listeners = append(listeners, &tcpListener{tcp, frontend})
+		listeners = append(listeners, &tcpListener{tcp, frontend, false})
+	}
+
+	for _, address := range settings.HTTPListeners() {
+		tcp, err := listenTCP(ctx, address)
+		if err != nil {
+			return listeners, err
+		}
+
+		slog.Info("listening", "proxy", frontend.name, "protocol", "http", "address", address)
+		listeners = append(listeners, &tcpListener{tcp, frontend, true})
 	}
 
 	for _, address := range settings.UDPListeners() {

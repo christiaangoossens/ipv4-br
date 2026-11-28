@@ -39,6 +39,9 @@ type Proxy struct {
 	// TLSPorts are TCP ports for TLS.
 	TLSPorts []uint16 `yaml:"tls"`
 
+	// HTTPPorts are TCP ports for plain HTTP, routed by the Host header.
+	HTTPPorts []uint16 `yaml:"http"`
+
 	// UDPPorts are UDP ports for QUIC and DTLS, which the proxy tells apart by their first packet.
 	UDPPorts []uint16 `yaml:"udp"`
 
@@ -90,6 +93,11 @@ func Parse(data []byte) (*Config, error) {
 // TLSListeners lists every TCP address and port this proxy listens on.
 func (proxy Proxy) TLSListeners() []netip.AddrPort {
 	return proxy.listeners(proxy.TLSPorts)
+}
+
+// HTTPListeners lists every TCP address and port this proxy listens on for HTTP.
+func (proxy Proxy) HTTPListeners() []netip.AddrPort {
+	return proxy.listeners(proxy.HTTPPorts)
 }
 
 // UDPListeners lists every UDP address and port this proxy listens on, for QUIC and DTLS.

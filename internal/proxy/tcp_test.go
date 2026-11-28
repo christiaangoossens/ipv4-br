@@ -10,8 +10,8 @@ import (
 	"github.com/christiaangoossens/ipv4-br/internal/backend"
 )
 
-// startTCP serves frontend on a loopback TCP port and returns the address it listens on.
-func startTCP(t *testing.T, frontend *frontend) string {
+// startTCP serves frontend on a loopback TCP port, for HTTP or TLS, and returns the address it listens on.
+func startTCP(t *testing.T, frontend *frontend, http bool) string {
 	t.Helper()
 
 	listener, err := net.ListenTCP("tcp4", net.TCPAddrFromAddrPort(netip.MustParseAddrPort("127.0.0.1:0")))
@@ -21,7 +21,7 @@ func startTCP(t *testing.T, frontend *frontend) string {
 
 	t.Cleanup(func() { listener.Close() })
 
-	go (&tcpListener{listener, frontend}).serve()
+	go (&tcpListener{listener, frontend, http}).serve()
 
 	return listener.Addr().String()
 }
@@ -55,7 +55,7 @@ func TestTCPRefusesClients(t *testing.T) {
 
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
-			conn, err := net.Dial("tcp4", startTCP(t, test.frontend))
+			conn, err := net.Dial("tcp4", startTCP(t, test.frontend, false))
 			if err != nil {
 				t.Fatalf("dial: %v", err)
 			}

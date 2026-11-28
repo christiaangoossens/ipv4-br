@@ -26,6 +26,7 @@ proxies:
   - name: test
     listen: [192.0.2.100]
     tls: [8443]
+    http: [8080]
     udp: [8443]
     backends: [2001:db8::/48]
 `

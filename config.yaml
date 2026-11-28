@@ -8,6 +8,7 @@ proxies:
   - name: web
     listen: [192.0.2.100]
     tls: [443]
+    http: [80]
     # QUIC and DTLS
     udp: [443]
     backends:

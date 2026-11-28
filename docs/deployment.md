@@ -13,6 +13,10 @@ The proxy never decrypts anything. The TLS connection runs from the visitor all 
 
 Your server sees the visitor's IPv4 address too: the proxy connects from an IPv6 address that has it built in. With `proxy_source: 64:ff9b:1::/96`, the visitor `192.0.2.1` shows up as `64:ff9b:1::c000:201` (`c000:201` is `192.0.2.1` written in hex).
 
+### Plain HTTP
+
+Plain HTTP on port 80 works the same way, with the `Host` header of the visitor's first request instead of the ClientHello. Your server answers just as it does for IPv6 visitors: with a redirect to HTTPS, an HTTP-01 challenge for its certificate, or real content, such as update files. As with HTTPS, browsers open a separate connection for each website name, even when the names point to the same address, so every name reaches its own server. Should a client still send a request for another website over the same connection, it goes to the same server, which can answer with `421 Misdirected Request` to make the client reconnect.
+
 ### QUIC (HTTP/3)
 
 QUIC works the same way over UDP. QUIC encrypts its first packets too, but with keys anyone can work out, so the proxy can still read the website name. It then passes the packets on, still encrypted.

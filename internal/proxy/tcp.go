@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	// helloTimeout is how long a client gets to send its whole ClientHello.
+	// helloTimeout is how long a client gets to send its whole ClientHello, or HTTP request head.
 	helloTimeout = 5 * time.Second
 
 	// helloReadLimit caps what a client may send before its ClientHello is complete. A 16 KiB hello in
@@ -26,10 +26,12 @@ const (
 // usable server name.
 var alertUnrecognizedName = []byte{21, 3, 1, 0, 2, 2, 112}
 
-// tcpListener forwards TLS connections to the backend that their server name resolves to.
+// tcpListener forwards TLS connections to the backend that their server name resolves to, or HTTP connections
+// by the host of their first request.
 type tcpListener struct {
 	*net.TCPListener
 	frontend *frontend
+	http     bool
 }
 
 // serve accepts connections until the listener is closed.
@@ -70,9 +72,14 @@ func (listener *tcpListener) handle(client *net.TCPConn) {
 
 	defer frontend.limits.release(clientAddr.Addr())
 
-	serverName, peeked, err := readHello(client)
+	read, refusal := clienthello.ReadServerName, alertUnrecognizedName
+	if listener.http {
+		read, refusal = readHost, responseMisdirected
+	}
+
+	serverName, peeked, err := peekName(client, read)
 	if err != nil {
-		log.Debug("reading ClientHello", "error", err)
+		log.Debug("reading server name", "error", err)
 
 		return
 	}
@@ -80,7 +87,7 @@ func (listener *tcpListener) handle(client *net.TCPConn) {
 	name, ok := frontend.backendHostname(serverName)
 	if !ok {
 		log.Debug("no usable server name", "server_name", serverName)
-		client.Write(alertUnrecognizedName)
+		client.Write(refusal)
 
 		return
 	}
@@ -105,16 +112,16 @@ func (listener *tcpListener) handle(client *net.TCPConn) {
 	pipe(client, backendConn)
 }
 
-// readHello reads the ClientHello within helloTimeout and returns its server name. It also returns the bytes
-// it read, because the backend needs them too.
-func readHello(client *net.TCPConn) (string, []byte, error) {
+// peekName reads the server name with read within helloTimeout. It also returns the bytes it read, because the
+// backend needs them too.
+func peekName(client *net.TCPConn, read func(io.Reader) (string, error)) (string, []byte, error) {
 	var peeked bytes.Buffer
 
 	if err := client.SetReadDeadline(time.Now().Add(helloTimeout)); err != nil {
 		return "", nil, err
 	}
 
-	serverName, err := clienthello.ReadServerName(io.TeeReader(io.LimitReader(client, helloReadLimit), &peeked))
+	serverName, err := read(io.TeeReader(io.LimitReader(client, helloReadLimit), &peeked))
 	if err != nil {
 		return "", nil, err
 	}
