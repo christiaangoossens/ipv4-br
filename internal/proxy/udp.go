@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"sync"
 
+	"github.com/christiaangoossens/ipv4-br/internal/clienthello"
 	"github.com/christiaangoossens/ipv4-br/internal/quic"
 )
 
@@ -20,8 +21,9 @@ const (
 	maxConnectionIDsPerSession = 4
 )
 
-// udpListener forwards QUIC connections. Each connection is a session, found by the client's address and port.
-// When a client's NAT moves it to another port, its session is found by the connection ID the backend chose.
+// udpListener forwards QUIC and DTLS connections. Each connection is a session, found by the client's address and
+// port. When a QUIC client's NAT moves it to another port, its session is found by the connection ID the backend
+// chose.
 type udpListener struct {
 	*net.UDPConn
 	frontend *frontend
@@ -76,12 +78,13 @@ func (listener *udpListener) Close() error {
 	return listener.UDPConn.Close()
 }
 
-// dispatch hands a datagram to the session of its client. A datagram that could hold a client's first Initial
-// packet starts a new session.
+// dispatch hands a datagram to the session of its client. A datagram that could start a connection starts a new
+// session: a QUIC Initial packet, or a DTLS handshake record.
 func (listener *udpListener) dispatch(client netip.AddrPort, datagram []byte) {
 	session := listener.find(client, datagram)
 
-	if session == nil && len(datagram) >= quic.MinInitialSize && quic.IsLongHeader(datagram) {
+	quicInitial := len(datagram) >= quic.MinInitialSize && quic.IsLongHeader(datagram)
+	if session == nil && (quicInitial || clienthello.IsDTLSHandshake(datagram)) {
 		session = listener.start(client)
 	}
 

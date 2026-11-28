@@ -33,10 +33,14 @@ type Config struct {
 
 // Proxy is one name-based proxy: a set of listen addresses and ports with the backends they may reach.
 type Proxy struct {
-	Name      string       `yaml:"name"`
-	Listen    []netip.Addr `yaml:"listen"`
-	TLSPorts  []uint16     `yaml:"tls"`
-	QUICPorts []uint16     `yaml:"quic"`
+	Name   string       `yaml:"name"`
+	Listen []netip.Addr `yaml:"listen"`
+
+	// TLSPorts are TCP ports for TLS.
+	TLSPorts []uint16 `yaml:"tls"`
+
+	// UDPPorts are UDP ports for QUIC and DTLS, which the proxy tells apart by their first packet.
+	UDPPorts []uint16 `yaml:"udp"`
 
 	// Backends must resolve into one of these prefixes.
 	Backends []netip.Prefix `yaml:"backends"`
@@ -88,9 +92,9 @@ func (proxy Proxy) TLSListeners() []netip.AddrPort {
 	return proxy.listeners(proxy.TLSPorts)
 }
 
-// QUICListeners lists every UDP address and port this proxy listens on.
-func (proxy Proxy) QUICListeners() []netip.AddrPort {
-	return proxy.listeners(proxy.QUICPorts)
+// UDPListeners lists every UDP address and port this proxy listens on, for QUIC and DTLS.
+func (proxy Proxy) UDPListeners() []netip.AddrPort {
+	return proxy.listeners(proxy.UDPPorts)
 }
 
 // listeners combines every listen address with every port.

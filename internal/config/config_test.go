@@ -14,7 +14,7 @@ proxies:
   - name: web
     listen: [192.0.2.100]
     tls: [443]
-    quic: [443]
+    udp: [443]
     backends:
       - 2001:db8:aaaa::/48
       - 2001:db8:bbbb::/48
@@ -47,8 +47,8 @@ func TestParseValid(t *testing.T) {
 	}
 
 	web := cfg.Proxies[0]
-	if len(web.QUICPorts) != 1 || web.QUICPorts[0] != 443 {
-		t.Errorf("web QUICPorts = %v, want [443]", web.QUICPorts)
+	if len(web.UDPPorts) != 1 || web.UDPPorts[0] != 443 {
+		t.Errorf("web UDPPorts = %v, want [443]", web.UDPPorts)
 	}
 
 	mail := cfg.Proxies[1]
@@ -107,8 +107,8 @@ func TestParseInvalid(t *testing.T) {
 		{"no listen address", [2]string{"listen: [192.0.2.100]", "listen: []"}, "listen"},
 		{"no ports", [2]string{"tls: [465, 993]", "tls: []"}, "port"},
 		{"port zero", [2]string{"tls: [443]", "tls: [0]"}, "port"},
-		{"QUIC port zero", [2]string{"quic: [443]", "quic: [0]"}, "port"},
-		{"duplicate QUIC port", [2]string{"quic: [443]", "quic: [443, 443]"}, "twice"},
+		{"UDP port zero", [2]string{"udp: [443]", "udp: [0]"}, "port"},
+		{"duplicate UDP port", [2]string{"udp: [443]", "udp: [443, 443]"}, "twice"},
 		{"no backends", [2]string{"      - 2001:db8:aaaa:25::/64\n", ""}, "backends"},
 		{"IPv4 backend", [2]string{"2001:db8:aaaa:25::/64", "192.0.2.0/24"}, "backends"},
 		{"backend has host bits", [2]string{"2001:db8:aaaa:25::/64", "2001:db8:aaaa:25::1/64"}, "backends"},
@@ -155,7 +155,7 @@ func TestParseDuplicateListenPort(t *testing.T) {
 }
 
 func TestParseDuplicateQUICListenPort(t *testing.T) {
-	data := strings.Replace(validConfig, "listen: [192.0.2.101]\n    tls: [465, 993]", "listen: [192.0.2.100]\n    tls: [993]\n    quic: [443]", 1)
+	data := strings.Replace(validConfig, "listen: [192.0.2.101]\n    tls: [465, 993]", "listen: [192.0.2.100]\n    tls: [993]\n    udp: [443]", 1)
 
 	_, err := Parse([]byte(data))
 	if err == nil || !strings.Contains(err.Error(), "192.0.2.100:443") {
@@ -165,17 +165,17 @@ func TestParseDuplicateQUICListenPort(t *testing.T) {
 
 func TestListeners(t *testing.T) {
 	proxy := Proxy{
-		Listen:    []netip.Addr{netip.MustParseAddr("192.0.2.100"), netip.MustParseAddr("192.0.2.101")},
-		TLSPorts:  []uint16{443, 993},
-		QUICPorts: []uint16{443},
+		Listen:   []netip.Addr{netip.MustParseAddr("192.0.2.100"), netip.MustParseAddr("192.0.2.101")},
+		TLSPorts: []uint16{443, 993},
+		UDPPorts: []uint16{443},
 	}
 
 	if got := proxy.TLSListeners(); len(got) != 4 || got[1] != netip.MustParseAddrPort("192.0.2.100:993") {
 		t.Errorf("TLSListeners = %v", got)
 	}
 
-	if got := proxy.QUICListeners(); len(got) != 2 || got[1] != netip.MustParseAddrPort("192.0.2.101:443") {
-		t.Errorf("QUICListeners = %v", got)
+	if got := proxy.UDPListeners(); len(got) != 2 || got[1] != netip.MustParseAddrPort("192.0.2.101:443") {
+		t.Errorf("UDPListeners = %v", got)
 	}
 }
 

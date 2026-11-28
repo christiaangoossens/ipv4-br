@@ -15,14 +15,16 @@ var ErrInvalid = errors.New("invalid ClientHello")
 const extensionServerName = 0
 
 // parse returns the lowercase server name in a ClientHello message body (the handshake message without its
-// 4-byte header), or "" when the client sent none. The layout is in RFC 8446 Section 4.1.2.
-func parse(body []byte) (string, error) {
+// header), or "" when the client sent none. The layout is in RFC 8446 Section 4.1.2. A DTLS ClientHello also
+// has a cookie after the session ID (RFC 6347 Section 4.2.1).
+func parse(body []byte, dtls bool) (string, error) {
 	hello := cryptobyte.String(body)
 
-	var sessionID, cipherSuites, compressionMethods, extensions cryptobyte.String
+	var sessionID, cookie, cipherSuites, compressionMethods, extensions cryptobyte.String
 
 	if !hello.Skip(2+32) || // legacy_version and random
 		!hello.ReadUint8LengthPrefixed(&sessionID) ||
+		(dtls && !hello.ReadUint8LengthPrefixed(&cookie)) ||
 		!hello.ReadUint16LengthPrefixed(&cipherSuites) ||
 		!hello.ReadUint8LengthPrefixed(&compressionMethods) {
 		return "", ErrInvalid

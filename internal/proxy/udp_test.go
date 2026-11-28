@@ -2,10 +2,13 @@ package proxy
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"net"
 	"net/netip"
+	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -91,6 +94,30 @@ func TestUDPStartsSessionsOnlyForInitials(t *testing.T) {
 	}
 
 	waitForSessions(t, listener, 0)
+
+	// A DTLS ClientHello starts a session too.
+	listener.dispatch(testClient, dtlsHello(t))
+
+	if sessionCount(listener) != 1 {
+		t.Error("a DTLS ClientHello did not start a session")
+	}
+}
+
+// dtlsHello returns a real DTLS ClientHello for www.example.com in one datagram.
+func dtlsHello(t *testing.T) []byte {
+	t.Helper()
+
+	data, err := os.ReadFile("../clienthello/testdata/openssl-3.3-dtls.hex")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	datagram, err := hex.DecodeString(strings.TrimSpace(string(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return datagram
 }
 
 func TestUDPReleasesLimitWhenSessionEnds(t *testing.T) {

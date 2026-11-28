@@ -74,13 +74,13 @@ func listenFrontend(ctx context.Context, frontend *frontend, settings config.Pro
 		listeners = append(listeners, &tcpListener{tcp, frontend})
 	}
 
-	for _, address := range settings.QUICListeners() {
+	for _, address := range settings.UDPListeners() {
 		udp, err := listenUDP(ctx, address)
 		if err != nil {
 			return listeners, err
 		}
 
-		slog.Info("listening", "proxy", frontend.name, "protocol", "quic", "address", address)
+		slog.Info("listening", "proxy", frontend.name, "protocol", "quic+dtls", "address", address)
 		listeners = append(listeners, newUDPListener(frontend, udp))
 	}
 

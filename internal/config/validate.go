@@ -70,7 +70,7 @@ func validateProxies(proxies []Proxy) error {
 			return err
 		}
 
-		if err := claimListeners(udpListeners, proxy.Name, proxy.QUICListeners()); err != nil {
+		if err := claimListeners(udpListeners, proxy.Name, proxy.UDPListeners()); err != nil {
 			return err
 		}
 	}
@@ -109,11 +109,11 @@ func validateProxy(proxy Proxy) error {
 		}
 	}
 
-	if len(proxy.TLSPorts) == 0 && len(proxy.QUICPorts) == 0 {
-		return fmt.Errorf("needs at least one tls or quic port")
+	if len(proxy.TLSPorts) == 0 && len(proxy.UDPPorts) == 0 {
+		return fmt.Errorf("needs at least one tls or udp port")
 	}
 
-	if slices.Contains(proxy.TLSPorts, 0) || slices.Contains(proxy.QUICPorts, 0) {
+	if slices.Contains(proxy.TLSPorts, 0) || slices.Contains(proxy.UDPPorts, 0) {
 		return fmt.Errorf("port 0 is not a valid port")
 	}
 

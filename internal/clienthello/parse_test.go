@@ -48,7 +48,7 @@ func TestParse(t *testing.T) {
 	alpn := extension(16, []byte{0, 3, 2, 'h', '2'})
 	body := buildHello(slices.Concat(alpn, serverNameExtension("WWW.Example.com")))
 
-	serverName, err := parse(body)
+	serverName, err := parse(body, false)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -64,7 +64,7 @@ func TestParseWithoutServerName(t *testing.T) {
 		"no server_name":        buildHello(extension(16, []byte{0, 3, 2, 'h', '2'})),
 		"empty extensions list": buildHello([]byte{}),
 	} {
-		serverName, err := parse(body)
+		serverName, err := parse(body, false)
 		if err != nil || serverName != "" {
 			t.Errorf("%s: got %q, %v, want no server name and no error", name, serverName, err)
 		}
@@ -82,7 +82,7 @@ func TestParseTruncated(t *testing.T) {
 			continue
 		}
 
-		if _, err := parse(body[:length]); !errors.Is(err, ErrInvalid) {
+		if _, err := parse(body[:length], false); !errors.Is(err, ErrInvalid) {
 			t.Fatalf("parse of %d of %d bytes: err = %v, want ErrInvalid", length, len(body), err)
 		}
 	}

@@ -1,10 +1,8 @@
 package quic
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/christiaangoossens/ipv4-br/internal/clienthello"
 	"golang.org/x/crypto/cryptobyte"
@@ -26,13 +24,7 @@ const (
 // Hello collects the ClientHello from a client's Initial packets. The ClientHello is sent in CRYPTO frames,
 // which can be spread over several packets and arrive in any order.
 type Hello struct {
-	frames []cryptoFrame
-}
-
-// cryptoFrame is the data of one CRYPTO frame (RFC 9000 Section 19.6), at its offset in the ClientHello.
-type cryptoFrame struct {
-	offset int
-	data   []byte
+	fragments clienthello.Fragments
 }
 
 // Add reads the Initial packets in a datagram from the client. Once the whole ClientHello is in, it returns its
@@ -58,7 +50,7 @@ func (hello *Hello) Add(datagram []byte) (string, bool, error) {
 		}
 	}
 
-	return clienthello.ParseHandshake(hello.stream())
+	return clienthello.ParseHandshake(hello.fragments.Bytes())
 }
 
 // addFrames keeps the CRYPTO frames in an Initial packet's payload, and skips the other frames.
@@ -104,28 +96,9 @@ func (hello *Hello) addCrypto(frames *cryptobyte.String) bool {
 		return false
 	}
 
-	hello.frames = append(hello.frames, cryptoFrame{offset: int(offset), data: data})
+	hello.fragments.Add(int(offset), data)
 
 	return true
-}
-
-// stream returns the start of the ClientHello: the CRYPTO data from offset 0 up to the first gap.
-func (hello *Hello) stream() []byte {
-	slices.SortStableFunc(hello.frames, func(a, b cryptoFrame) int { return cmp.Compare(a.offset, b.offset) })
-
-	var stream []byte
-
-	for _, frame := range hello.frames {
-		if frame.offset > len(stream) {
-			break
-		}
-
-		if end := frame.offset + len(frame.data); end > len(stream) {
-			stream = append(stream, frame.data[len(stream)-frame.offset:]...)
-		}
-	}
-
-	return stream
 }
 
 // skipACK skips an ACK frame after its type (RFC 9000 Section 19.3).

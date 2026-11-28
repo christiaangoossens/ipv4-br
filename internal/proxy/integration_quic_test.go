@@ -44,16 +44,17 @@ func TestIntegrationQUIC(t *testing.T) {
 	}
 }
 
-// TestIntegrationQUICTimeouts checks that a client that never sends to the backend's connection ID, such as one
-// with a spoofed address, loses its session after the handshake timeout and its place in the limits, while a
-// client that does keeps its session. It waits out the real timeout.
+// TestIntegrationQUICTimeouts checks that a QUIC client that never sends to the backend's connection ID, such as
+// one with a spoofed address, loses its session after the handshake timeout and its place in the limits, while a
+// client that does keeps its session. DTLS has no such proof, so a DTLS client keeps its session too. It waits out
+// the real timeout.
 func TestIntegrationQUICTimeouts(t *testing.T) {
 	if os.Getenv("IPV4BR_INTEGRATION") == "" {
 		t.Skip("run scripts/integration-test.sh for this test")
 	}
 
 	startQUICBackend(t, "[2001:db8::1]:8443")
-	startRun(t, integrationConfig+"limits:\n  max_per_client: 2\n")
+	startRun(t, integrationConfig+"limits:\n  max_per_client: 3\n")
 
 	proxyAddress := netip.MustParseAddrPort("192.0.2.100:8443")
 	initials := quictest.Initials(quictest.Version1, []byte("clientid"), quictest.ClientHello("www.example.com"), 100)
@@ -65,16 +66,23 @@ func TestIntegrationQUICTimeouts(t *testing.T) {
 	unproven := bindUDP(t, "192.0.2.1:0")
 	exchange(t, unproven, proxyAddress, initials...)
 
+	dtls := bindUDP(t, "192.0.2.1:0")
+	exchange(t, dtls, proxyAddress, dtlsHello(t))
+
 	time.Sleep(handshakeTimeout + time.Second)
 
 	exchange(t, established, proxyAddress, shortHeader(serverID))
+
+	if !answered(dtls, proxyAddress, []byte("ping")) {
+		t.Error("the DTLS session ended after the handshake timeout")
+	}
 
 	// A short header never starts a session, so only a living session gets an answer.
 	if answered(unproven, proxyAddress, shortHeader([]byte("clientid"))) {
 		t.Error("the unproven session outlived the handshake timeout")
 	}
 
-	// The ended session made room again in the limit of 2 per client.
+	// The ended session made room again in the limit of 3 per client.
 	exchange(t, bindUDP(t, "192.0.2.1:0"), proxyAddress, initials...)
 }
 

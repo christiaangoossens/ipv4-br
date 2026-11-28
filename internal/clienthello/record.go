@@ -58,7 +58,7 @@ func ParseHandshake(message []byte) (string, bool, error) {
 		return "", false, nil
 	}
 
-	serverName, err := parse(message[handshakeHeaderLength : handshakeHeaderLength+length])
+	serverName, err := parse(message[handshakeHeaderLength:handshakeHeaderLength+length], false)
 
 	return serverName, err == nil, err
 }

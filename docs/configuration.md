@@ -18,8 +18,8 @@ proxies:
     listen: [192.0.2.100]
     # TCP ports for TLS
     tls: [443]
-    # Optional: UDP ports for QUIC
-    quic: [443]
+    # Optional: UDP ports for QUIC (HTTP/3) and DTLS, both on the same ports
+    udp: [443]
     backends:
       - 2001:db8:aaaa:100::/56
 

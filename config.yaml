@@ -8,6 +8,7 @@ proxies:
   - name: web
     listen: [192.0.2.100]
     tls: [443]
-    quic: [443]
+    # QUIC and DTLS
+    udp: [443]
     backends:
       - 2001:db8::/32

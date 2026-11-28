@@ -16,3 +16,16 @@ func FuzzReadServerName(f *testing.F) {
 		ReadServerName(bytes.NewReader(input))
 	})
 }
+
+func FuzzDTLSHello(f *testing.F) {
+	for _, datagram := range readDatagrams(f, "testdata/openssl-3.3-dtls-mtu256.hex") {
+		f.Add(datagram)
+	}
+
+	f.Fuzz(func(t *testing.T, input []byte) {
+		var hello DTLSHello
+
+		hello.Add(input)
+		hello.Add(input)
+	})
+}

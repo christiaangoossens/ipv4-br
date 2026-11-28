@@ -19,6 +19,10 @@ QUIC works the same way over UDP. QUIC encrypts its first packets too, but with 
 
 A visitor whose home router gives them a new port in the middle of a connection keeps that connection: the proxy recognizes them by the connection ID that your server chose. When the visitor really moves, for example from Wi-Fi to mobile data, the connection breaks and their browser reconnects. To make that quick, see [Backend requirements](backends.md#quic).
 
+### DTLS
+
+DTLS is TLS over UDP, used by some VPNs and IoT protocols. It works on the same `udp` ports as QUIC: the proxy tells them apart by the first byte of the first packet. The DTLS ClientHello isn't encrypted at all, so the proxy reads the website name directly. Unlike for QUIC, the proxy doesn't follow DTLS connection IDs, so a visitor whose home router gives them a new port has to reconnect.
+
 ## Choosing a source prefix
 
 `proxy_source` is the block of IPv6 addresses the proxy connects from. Your servers send their replies to these addresses, so the block has to be routed back to the proxy host.
@@ -108,5 +112,6 @@ The proxy protects itself a bit:
 - It limits the number of connections, in total and per visitor (see `limits` in the [configuration](configuration.md)). A QUIC connection counts as one.
 - Visitors get 5 seconds to send their ClientHello, or the proxy hangs up.
 - A QUIC connection where the visitor never answers your server ends after 10 seconds. That makes it expensive to fill up the limits with packets from fake addresses, though not impossible. An idle QUIC connection ends after 3 minutes.
+- The proxy doesn't check DTLS cookies, so it can't tell a real DTLS visitor from a fake address. A DTLS connection only ends after 3 minutes without packets from the visitor. The limits and your firewall still apply.
 
 For more protection against floods, also rate-limit new connections in your firewall (for example with nftables), before they reach the proxy. That matters most for QUIC: unlike TCP, UDP has no handshake that proves a visitor's address is real.

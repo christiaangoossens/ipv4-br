@@ -37,6 +37,7 @@ jobs:
     - name: Fuzz the ClientHello parsers
       run: |
         go test -run '^$' -fuzz FuzzReadServerName -fuzztime 20s -fuzzminimizetime 5s ./internal/clienthello
+        go test -run '^$' -fuzz FuzzDTLSHello -fuzztime 20s -fuzzminimizetime 5s ./internal/clienthello
         go test -run '^$' -fuzz FuzzHello -fuzztime 20s -fuzzminimizetime 5s ./internal/quic
 
     - name: Check for known vulnerabilities

@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/christiaangoossens/ipv4-br/internal/clienthello"
 	"github.com/christiaangoossens/ipv4-br/internal/quic"
 )
 
@@ -70,9 +71,9 @@ func (session *udpSession) run() {
 
 	log := slog.With("proxy", frontend.name, "client", client)
 
-	serverName, datagrams, err := session.readHello()
+	serverName, datagrams, dtls, err := session.readHello()
 	if err != nil {
-		log.Debug("reading QUIC ClientHello", "error", err)
+		log.Debug("reading ClientHello", "error", err)
 
 		return
 	}
@@ -108,7 +109,8 @@ func (session *udpSession) run() {
 		session.copyToClient(backendConn)
 	}()
 
-	session.copyToBackend(backendConn)
+	// The proxy doesn't check DTLS cookies, so a DTLS session doesn't wait for proof of the client's address.
+	session.copyToBackend(backendConn, dtls)
 
 	// Stop copyToClient before the session is removed, so it can't add connection IDs after that.
 	backendConn.Close()
@@ -116,11 +118,15 @@ func (session *udpSession) run() {
 }
 
 // readHello reads the client's datagrams until they hold its whole ClientHello, and returns them all for the
-// backend. Only the first datagram must be an Initial: later ones can also be 0-RTT, for example.
-func (session *udpSession) readHello() (string, [][]byte, error) {
+// backend. The first datagram says whether it is QUIC or DTLS, which readHello also returns. Only that one must
+// hold a part of the ClientHello: later QUIC datagrams can also be 0-RTT, for example.
+func (session *udpSession) readHello() (string, [][]byte, bool, error) {
 	var (
-		hello     quic.Hello
+		hello interface {
+			Add(datagram []byte) (string, bool, error)
+		}
 		datagrams [][]byte
+		dtls      bool
 	)
 
 	timeout := time.NewTimer(helloTimeout)
@@ -131,33 +137,45 @@ func (session *udpSession) readHello() (string, [][]byte, error) {
 		case datagram := <-session.incoming:
 			datagrams = append(datagrams, datagram)
 
+			if hello == nil {
+				dtls = !quic.IsLongHeader(datagram)
+				hello = &quic.Hello{}
+
+				if dtls {
+					hello = &clienthello.DTLSHello{}
+				}
+			}
+
 			serverName, done, err := hello.Add(datagram)
 			if err != nil && len(datagrams) == 1 {
-				return "", nil, err
+				return "", nil, false, err
 			}
 
 			if done {
-				return serverName, datagrams, nil
+				return serverName, datagrams, dtls, nil
 			}
 
 		case <-timeout.C:
-			return "", nil, errors.New("no whole ClientHello in time")
+			return "", nil, false, errors.New("no whole ClientHello in time")
 
 		case <-session.listener.done:
-			return "", nil, net.ErrClosed
+			return "", nil, false, net.ErrClosed
 		}
 	}
 
-	return "", nil, errors.New("too many datagrams without a whole ClientHello")
+	return "", nil, false, errors.New("too many datagrams without a whole ClientHello")
 }
 
 // copyToBackend sends the client's datagrams to the backend until the client is idle or the listener closes.
 // Until the client proves its address is real, it only gets the short handshakeTimeout. A datagram that is too
 // big for the path to the backend is dropped.
-func (session *udpSession) copyToBackend(backendConn *net.UDPConn) {
-	established := false
+func (session *udpSession) copyToBackend(backendConn *net.UDPConn, established bool) {
+	timeout := handshakeTimeout
+	if established {
+		timeout = idleTimeout
+	}
 
-	timer := time.NewTimer(handshakeTimeout)
+	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 
 	for {
