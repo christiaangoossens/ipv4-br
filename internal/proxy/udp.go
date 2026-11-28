@@ -26,6 +26,7 @@ type udpListener struct {
 	*net.UDPConn
 	frontend *frontend
 	done     chan struct{}
+	closing  sync.Once
 
 	mutex         sync.Mutex
 	sessions      map[netip.AddrPort]*udpSession
@@ -70,7 +71,7 @@ func (listener *udpListener) serve() {
 
 // Close stops the listener and every session on it.
 func (listener *udpListener) Close() error {
-	close(listener.done)
+	listener.closing.Do(func() { close(listener.done) })
 
 	return listener.UDPConn.Close()
 }

@@ -1,6 +1,8 @@
 package proxy
 
 import (
+	"context"
+	"errors"
 	"net"
 	"net/netip"
 	"slices"
@@ -91,25 +93,82 @@ func TestUDPStartsSessionsOnlyForInitials(t *testing.T) {
 	waitForSessions(t, listener, 0)
 }
 
-func TestUDPEndsSessionsWithoutUsableName(t *testing.T) {
+func TestUDPReleasesLimitWhenSessionEnds(t *testing.T) {
+	// The handshake and idle timeouts need a backend that answers: see TestIntegrationQUICTimeouts.
+	tests := map[string]struct {
+		serverName string
+		datagrams  int
+		end        func(*udpListener)
+	}{
+		"name not allowed":    {"www.example.org", 3, func(*udpListener) {}},
+		"backend unreachable": {"www.example.com", 3, func(*udpListener) {}},
+		"listener closed":     {"www.example.com", 1, func(listener *udpListener) { listener.Close() }},
+	}
+
+	for name, test := range tests {
+		frontend := newTestFrontend()
+		frontend.dialer.Resolver = &net.Resolver{
+			PreferGo: true,
+			Dial: func(context.Context, string, string) (net.Conn, error) {
+				return nil, errors.New("no DNS in unit tests")
+			},
+		}
+
+		listener := newTestUDPListener(t, frontend)
+
+		for _, initial := range clientInitials(test.serverName)[:test.datagrams] {
+			listener.dispatch(testClient, initial)
+		}
+
+		if sessionCount(listener) != 1 {
+			t.Fatalf("%s: the Initials did not start a session", name)
+		}
+
+		test.end(listener)
+		waitForSessions(t, listener, 0)
+
+		frontend.limits.mutex.Lock()
+		if frontend.limits.total != 0 {
+			t.Errorf("%s: the session still holds %d connections of the limit", name, frontend.limits.total)
+		}
+		frontend.limits.mutex.Unlock()
+	}
+}
+
+func TestUDPDropsDatagramsWhenSessionIsBusy(t *testing.T) {
 	listener := newTestUDPListener(t, newTestFrontend())
 
-	for _, initial := range clientInitials("www.example.org") {
-		listener.dispatch(testClient, initial)
+	// A session that doesn't run, so nothing reads its queue.
+	session := newUDPSession(listener, testClient)
+	listener.sessions[testClient] = session
+
+	for range sessionQueueLength + 5 {
+		listener.dispatch(testClient, shortHeader(serverID))
 	}
 
-	if sessionCount(listener) != 1 {
-		t.Fatal("the Initials did not start a session")
+	if len(session.incoming) != sessionQueueLength {
+		t.Errorf("got %d datagrams in the queue, want %d", len(session.incoming), sessionQueueLength)
+	}
+}
+
+func TestUDPConnectionIDLimits(t *testing.T) {
+	listener := newTestUDPListener(t, newTestFrontend())
+
+	first := newUDPSession(listener, testClient)
+	second := newUDPSession(listener, netip.MustParseAddrPort("192.0.2.2:50000"))
+
+	for _, id := range []string{"id-1", "id-2", "id-3", "id-4", "id-5"} {
+		listener.addConnectionID(first, []byte(id))
 	}
 
-	waitForSessions(t, listener, 0)
+	listener.addConnectionID(second, []byte("id-1"))
 
-	limits := listener.frontend.limits
-	limits.mutex.Lock()
-	defer limits.mutex.Unlock()
+	if len(listener.connectionIDs) != maxConnectionIDsPerSession || listener.connectionIDs["id-5"] != nil {
+		t.Errorf("a backend registered %d connection IDs, want %d", len(listener.connectionIDs), maxConnectionIDsPerSession)
+	}
 
-	if limits.total != 0 {
-		t.Errorf("the session still holds %d connections of the limit", limits.total)
+	if listener.connectionIDs["id-1"] != first || len(second.connectionIDs) != 0 {
+		t.Error("another session took over a connection ID")
 	}
 }
 
