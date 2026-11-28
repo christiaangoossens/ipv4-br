@@ -35,6 +35,9 @@ func TestIntegrationQUIC(t *testing.T) {
 		t.Errorf("backend answered %q, want %q", answer, want)
 	}
 
+	// The proxy sends answers to the client's newest port, so late answers to the Initials would reach the new one.
+	drain(client)
+
 	rebound := bindUDP(t, "192.0.2.1:0")
 	answer = exchange(t, rebound, proxyAddress, shortHeader(serverID))
 
@@ -90,9 +93,7 @@ func TestIntegrationQUICTimeouts(t *testing.T) {
 func answered(conn *net.UDPConn, address netip.AddrPort, datagram []byte) bool {
 	buffer := make([]byte, 65535)
 
-	conn.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
-	for _, err := conn.Read(buffer); err == nil; _, err = conn.Read(buffer) {
-	}
+	drain(conn)
 
 	conn.WriteToUDPAddrPort(datagram, address)
 	conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
@@ -100,6 +101,19 @@ func answered(conn *net.UDPConn, address netip.AddrPort, datagram []byte) bool {
 	_, err := conn.Read(buffer)
 
 	return err == nil
+}
+
+// drain drops the answers still on their way to conn, until none arrives for 100 ms.
+func drain(conn *net.UDPConn) {
+	buffer := make([]byte, 65535)
+
+	for {
+		conn.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+
+		if _, err := conn.Read(buffer); err != nil {
+			return
+		}
+	}
 }
 
 // startQUICBackend answers every datagram on address like a QUIC server, with a long header that announces
