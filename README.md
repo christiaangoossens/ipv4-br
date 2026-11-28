@@ -10,7 +10,7 @@ It has three parts:
 - **HTTP proxy:** the same for plain HTTP, using the `Host` header.
 - **SIIT-DC Border Relay** ([RFC 7755](https://www.rfc-editor.org/rfc/rfc7755)): gives a server its own IPv4 address, for anything that isn't a website, such as mail.
 
-Only the TLS proxy is ready so far.
+Only the name-based proxy is ready so far.
 
 ## Quick start
 

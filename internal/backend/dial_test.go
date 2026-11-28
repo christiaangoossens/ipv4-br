@@ -3,11 +3,10 @@ package backend
 import (
 	"context"
 	"errors"
+	"net"
 	"net/netip"
 	"testing"
 )
-
-var testClient = netip.MustParseAddrPort("192.0.2.1:50000")
 
 // newTestDialer returns a dialer that resolves every name to answer, and allows every backend the built-in
 // denylist doesn't deny.
@@ -21,34 +20,45 @@ func newTestDialer(t *testing.T, answer string) *Dialer {
 	}
 }
 
-func TestDialTCPChecksResolvedAddresses(t *testing.T) {
-	dialer := newTestDialer(t, "::1")
+// dialFunc is DialTCP or DialUDP, so every refusal is tested for both.
+type dialFunc func(dialer *Dialer, ctx context.Context, hostname string, client netip.AddrPort, port uint16) (net.Conn, error)
 
-	_, err := dialer.DialTCP(context.Background(), "evil.example", testClient, 443)
-
-	if !errors.Is(err, ErrDenied) {
-		t.Fatalf("err = %v, want ErrDenied for a name that resolves to ::1", err)
-	}
+var dialFuncs = map[string]dialFunc{
+	"TCP": func(dialer *Dialer, ctx context.Context, hostname string, client netip.AddrPort, port uint16) (net.Conn, error) {
+		return dialer.DialTCP(ctx, hostname, client, port)
+	},
+	"UDP": func(dialer *Dialer, ctx context.Context, hostname string, client netip.AddrPort, port uint16) (net.Conn, error) {
+		return dialer.DialUDP(ctx, hostname, client, port)
+	},
 }
 
-func TestDialTCPRefusesOwnSourcePrefix(t *testing.T) {
-	dialer := newTestDialer(t, "2001:db8:ffff::c000:201")
-	dialer.Source = netip.MustParsePrefix("2001:db8:ffff::/96")
-
-	_, err := dialer.DialTCP(context.Background(), "loop.example", testClient, 443)
-
-	if !errors.Is(err, ErrDenied) {
-		t.Fatalf("err = %v, want ErrDenied", err)
+func TestDialRefuses(t *testing.T) {
+	tests := []struct {
+		name    string
+		answer  string
+		source  string
+		client  string
+		wantErr error
+	}{
+		{"name resolves to loopback", "::1", "", "192.0.2.1:50000", ErrDenied},
+		{"name resolves into own source prefix", "2001:db8:ffff::c000:201", "2001:db8:ffff::/96", "192.0.2.1:50000", ErrDenied},
+		{"IPv6 client", "2001:db8::1", "", "[2001:db8::2]:50000", ErrNotIPv4Client},
 	}
-}
 
-func TestDialTCPRefusesIPv6Client(t *testing.T) {
-	dialer := newTestDialer(t, "2001:db8::1")
-	client := netip.MustParseAddrPort("[2001:db8::2]:50000")
+	for _, test := range tests {
+		for protocol, dial := range dialFuncs {
+			t.Run(protocol+" "+test.name, func(t *testing.T) {
+				dialer := newTestDialer(t, test.answer)
+				if test.source != "" {
+					dialer.Source = netip.MustParsePrefix(test.source)
+				}
 
-	_, err := dialer.DialTCP(context.Background(), "www.example.com", client, 443)
+				_, err := dial(dialer, context.Background(), "www.example.com", netip.MustParseAddrPort(test.client), 443)
 
-	if !errors.Is(err, ErrNotIPv4Client) {
-		t.Fatalf("err = %v, want ErrNotIPv4Client", err)
+				if !errors.Is(err, test.wantErr) {
+					t.Fatalf("err = %v, want %v", err, test.wantErr)
+				}
+			})
+		}
 	}
 }

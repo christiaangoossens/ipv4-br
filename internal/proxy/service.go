@@ -4,17 +4,16 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"net"
 	"sync"
 
 	"github.com/christiaangoossens/ipv4-br/internal/backend"
 	"github.com/christiaangoossens/ipv4-br/internal/config"
 )
 
-// boundListener is one proxy's listener on one address and port.
-type boundListener struct {
-	proxy    *tcpProxy
-	listener *net.TCPListener
+// listener is an open socket of a frontend.
+type listener interface {
+	serve()
+	Close() error
 }
 
 // Run starts every configured proxy and serves until ctx ends. It fails when it can't listen on an address.
@@ -26,8 +25,8 @@ func Run(ctx context.Context, cfg *config.Config) error {
 
 	var wg sync.WaitGroup
 
-	for _, bound := range listeners {
-		wg.Go(func() { bound.proxy.serve(bound.listener) })
+	for _, listener := range listeners {
+		wg.Go(listener.serve)
 	}
 
 	<-ctx.Done()
@@ -39,49 +38,58 @@ func Run(ctx context.Context, cfg *config.Config) error {
 }
 
 // listenAll opens the listeners of every proxy. On an error, it closes the ones it already opened.
-func listenAll(ctx context.Context, cfg *config.Config) ([]boundListener, error) {
+func listenAll(ctx context.Context, cfg *config.Config) ([]listener, error) {
 	limits := newLimiter(cfg.Limits.MaxConnections, cfg.Limits.MaxPerClient)
 	resolver := backend.NewResolver(cfg.Resolver)
 
-	var listeners []boundListener
+	var listeners []listener
 
 	for _, settings := range cfg.Proxies {
-		proxy := newTCPProxy(cfg, settings, resolver, limits)
+		frontend := newFrontend(cfg, settings, resolver, limits)
 
-		for _, address := range settings.Listeners() {
-			listener, err := listenTCP(ctx, address)
-			if err != nil {
-				closeAll(listeners)
+		opened, err := listenFrontend(ctx, frontend, settings)
+		listeners = append(listeners, opened...)
 
-				return nil, fmt.Errorf("proxy %s: %w", settings.Name, err)
-			}
+		if err != nil {
+			closeAll(listeners)
 
-			slog.Info("listening", "proxy", settings.Name, "address", address)
-			listeners = append(listeners, boundListener{proxy: proxy, listener: listener})
+			return nil, fmt.Errorf("proxy %s: %w", settings.Name, err)
 		}
 	}
 
 	return listeners, nil
 }
 
-// newTCPProxy builds the proxy for one config entry. The resolver and limits are shared by all proxies.
-func newTCPProxy(cfg *config.Config, settings config.Proxy, resolver *net.Resolver, limits *limiter) *tcpProxy {
-	return &tcpProxy{
-		name: settings.Name,
-		dialer: &backend.Dialer{
-			Source:   cfg.ProxySource,
-			Policy:   backend.NewPolicy(settings.Backends),
-			Resolver: resolver,
-		},
-		hostnames:       settings.Hostnames,
-		defaultHostname: settings.DefaultHostname,
-		limits:          limits,
+// listenFrontend opens the TLS and QUIC listeners of one proxy. On an error, it returns the ones it opened.
+func listenFrontend(ctx context.Context, frontend *frontend, settings config.Proxy) ([]listener, error) {
+	var listeners []listener
+
+	for _, address := range settings.TLSListeners() {
+		tcp, err := listenTCP(ctx, address)
+		if err != nil {
+			return listeners, err
+		}
+
+		slog.Info("listening", "proxy", frontend.name, "protocol", "tls", "address", address)
+		listeners = append(listeners, &tcpListener{tcp, frontend})
 	}
+
+	for _, address := range settings.QUICListeners() {
+		udp, err := listenUDP(ctx, address)
+		if err != nil {
+			return listeners, err
+		}
+
+		slog.Info("listening", "proxy", frontend.name, "protocol", "quic", "address", address)
+		listeners = append(listeners, newUDPListener(frontend, udp))
+	}
+
+	return listeners, nil
 }
 
 // closeAll closes every listener.
-func closeAll(listeners []boundListener) {
-	for _, bound := range listeners {
-		bound.listener.Close()
+func closeAll(listeners []listener) {
+	for _, listener := range listeners {
+		listener.Close()
 	}
 }

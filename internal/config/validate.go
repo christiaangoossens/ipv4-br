@@ -52,7 +52,8 @@ func validateSourcePrefix(prefix netip.Prefix, required bool) error {
 // validateProxies checks every proxy, and that names and listen addresses are not shared between them.
 func validateProxies(proxies []Proxy) error {
 	names := make(map[string]bool)
-	listeners := make(map[netip.AddrPort]string)
+	tcpListeners := make(map[netip.AddrPort]string)
+	udpListeners := make(map[netip.AddrPort]string)
 
 	for _, proxy := range proxies {
 		if proxy.Name == "" || names[proxy.Name] {
@@ -65,18 +66,32 @@ func validateProxies(proxies []Proxy) error {
 			return fmt.Errorf("proxy %s: %w", proxy.Name, err)
 		}
 
-		for _, listener := range proxy.Listeners() {
-			other, taken := listeners[listener]
-			if taken && other == proxy.Name {
-				return fmt.Errorf("proxy %s: %v is listed twice", proxy.Name, listener)
-			}
-
-			if taken {
-				return fmt.Errorf("proxy %s: %v is already used by proxy %s", proxy.Name, listener, other)
-			}
-
-			listeners[listener] = proxy.Name
+		if err := claimListeners(tcpListeners, proxy.Name, proxy.TLSListeners()); err != nil {
+			return err
 		}
+
+		if err := claimListeners(udpListeners, proxy.Name, proxy.QUICListeners()); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// claimListeners records listeners as used by the proxy called name, unless another proxy or the same one
+// already uses them.
+func claimListeners(used map[netip.AddrPort]string, name string, listeners []netip.AddrPort) error {
+	for _, listener := range listeners {
+		other, taken := used[listener]
+		if taken && other == name {
+			return fmt.Errorf("proxy %s: %v is listed twice", name, listener)
+		}
+
+		if taken {
+			return fmt.Errorf("proxy %s: %v is already used by proxy %s", name, listener, other)
+		}
+
+		used[listener] = name
 	}
 
 	return nil
@@ -94,11 +109,11 @@ func validateProxy(proxy Proxy) error {
 		}
 	}
 
-	if len(proxy.TLSPorts) == 0 {
-		return fmt.Errorf("needs at least one port")
+	if len(proxy.TLSPorts) == 0 && len(proxy.QUICPorts) == 0 {
+		return fmt.Errorf("needs at least one tls or quic port")
 	}
 
-	if slices.Contains(proxy.TLSPorts, 0) {
+	if slices.Contains(proxy.TLSPorts, 0) || slices.Contains(proxy.QUICPorts, 0) {
 		return fmt.Errorf("port 0 is not a valid port")
 	}
 

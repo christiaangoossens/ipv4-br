@@ -10,8 +10,8 @@ import (
 	"github.com/christiaangoossens/ipv4-br/internal/backend"
 )
 
-// startProxy serves proxy on a loopback port and returns the address it listens on.
-func startProxy(t *testing.T, proxy *tcpProxy) string {
+// startTCP serves frontend on a loopback TCP port and returns the address it listens on.
+func startTCP(t *testing.T, frontend *frontend) string {
 	t.Helper()
 
 	listener, err := net.ListenTCP("tcp4", net.TCPAddrFromAddrPort(netip.MustParseAddrPort("127.0.0.1:0")))
@@ -21,14 +21,14 @@ func startProxy(t *testing.T, proxy *tcpProxy) string {
 
 	t.Cleanup(func() { listener.Close() })
 
-	go proxy.serve(listener)
+	go (&tcpListener{listener, frontend}).serve()
 
 	return listener.Addr().String()
 }
 
-// newTestProxy returns a proxy that only allows www.example.com and names below example.com.
-func newTestProxy() *tcpProxy {
-	return &tcpProxy{
+// newTestFrontend returns a frontend that only allows names below example.com.
+func newTestFrontend() *frontend {
+	return &frontend{
 		name: "test",
 		dialer: &backend.Dialer{
 			Source: netip.MustParsePrefix("64:ff9b:1:6449:6:2001::/96"),
@@ -39,23 +39,23 @@ func newTestProxy() *tcpProxy {
 	}
 }
 
-func TestProxyRefusesClients(t *testing.T) {
-	noRoom := newTestProxy()
+func TestTCPRefusesClients(t *testing.T) {
+	noRoom := newTestFrontend()
 	noRoom.limits = newLimiter(0, 0)
 
 	tests := map[string]struct {
-		proxy      *tcpProxy
+		frontend   *frontend
 		serverName string
 		wantAlert  bool
 	}{
-		"no server name":          {newTestProxy(), "", true},
-		"server name not allowed": {newTestProxy(), "www.example.org", true},
+		"no server name":          {newTestFrontend(), "", true},
+		"server name not allowed": {newTestFrontend(), "www.example.org", true},
 		"connection limit":        {noRoom, "www.example.com", false},
 	}
 
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
-			conn, err := net.Dial("tcp4", startProxy(t, test.proxy))
+			conn, err := net.Dial("tcp4", startTCP(t, test.frontend))
 			if err != nil {
 				t.Fatalf("dial: %v", err)
 			}

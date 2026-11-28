@@ -32,6 +32,27 @@ type Dialer struct {
 // already has a connection to the same backend, for example behind CGNAT or while the previous
 // connection is in TIME_WAIT. DialTCP then retries once with a port chosen by the kernel.
 func (dialer *Dialer) DialTCP(ctx context.Context, hostname string, client netip.AddrPort, port uint16) (*net.TCPConn, error) {
+	conn, err := dialer.dial(ctx, "tcp6", hostname, client, port)
+	if err != nil {
+		return nil, err
+	}
+
+	return conn.(*net.TCPConn), nil
+}
+
+// DialUDP is DialTCP for UDP. The socket never fragments: a datagram too big for the path fails to send, so
+// QUIC's path MTU discovery sees it as lost, instead of the backend getting fragments.
+func (dialer *Dialer) DialUDP(ctx context.Context, hostname string, client netip.AddrPort, port uint16) (*net.UDPConn, error) {
+	conn, err := dialer.dial(ctx, "udp6", hostname, client, port)
+	if err != nil {
+		return nil, err
+	}
+
+	return conn.(*net.UDPConn), nil
+}
+
+// dial connects to hostname on port over network, from the NAT46 source address of client.
+func (dialer *Dialer) dial(ctx context.Context, network, hostname string, client netip.AddrPort, port uint16) (net.Conn, error) {
 	clientAddr := client.Addr().Unmap()
 	if !clientAddr.Is4() {
 		return nil, fmt.Errorf("%w: %v", ErrNotIPv4Client, client)
@@ -42,34 +63,34 @@ func (dialer *Dialer) DialTCP(ctx context.Context, hostname string, client netip
 	// The root dot makes the name fully qualified, so resolv.conf search domains never apply to it.
 	target := net.JoinHostPort(hostname+".", strconv.Itoa(int(port)))
 
-	conn, err := dialer.dialTCP(ctx, source, target)
+	conn, err := dialer.dialFrom(ctx, network, source, target)
 	if errors.Is(err, syscall.EADDRINUSE) || errors.Is(err, syscall.EADDRNOTAVAIL) {
-		conn, err = dialer.dialTCP(ctx, netip.AddrPortFrom(source.Addr(), 0), target)
+		conn, err = dialer.dialFrom(ctx, network, netip.AddrPortFrom(source.Addr(), 0), target)
 	}
 
 	return conn, err
 }
 
-// dialTCP connects to target from the source address and port.
-func (dialer *Dialer) dialTCP(ctx context.Context, source netip.AddrPort, target string) (*net.TCPConn, error) {
+// dialFrom connects to target from the source address and port.
+func (dialer *Dialer) dialFrom(ctx context.Context, network string, source netip.AddrPort, target string) (net.Conn, error) {
 	netDialer := net.Dialer{
-		Timeout:   dialTimeout,
-		LocalAddr: net.TCPAddrFromAddrPort(source),
-		Resolver:  dialer.Resolver,
-		Control:   dialer.control,
+		Timeout:  dialTimeout,
+		Resolver: dialer.Resolver,
+		Control:  dialer.control,
 	}
 
-	conn, err := netDialer.DialContext(ctx, "tcp6", target)
-	if err != nil {
-		return nil, err
+	if network == "udp6" {
+		netDialer.LocalAddr = net.UDPAddrFromAddrPort(source)
+	} else {
+		netDialer.LocalAddr = net.TCPAddrFromAddrPort(source)
 	}
 
-	return conn.(*net.TCPConn), nil
+	return netDialer.DialContext(ctx, network, target)
 }
 
 // control runs for every address the dialer tries, before the socket binds or connects. It enforces
 // the policy at connect time, so a DNS answer can never slip past it.
-func (dialer *Dialer) control(_, address string, socket syscall.RawConn) error {
+func (dialer *Dialer) control(network, address string, socket syscall.RawConn) error {
 	target, err := netip.ParseAddrPort(address)
 	if err != nil {
 		return err
@@ -83,5 +104,5 @@ func (dialer *Dialer) control(_, address string, socket syscall.RawConn) error {
 		return err
 	}
 
-	return setSourceOptions(socket)
+	return setSourceOptions(socket, network == "udp6")
 }

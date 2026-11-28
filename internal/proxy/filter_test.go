@@ -3,7 +3,7 @@ package proxy
 import "testing"
 
 func TestBackendHostname(t *testing.T) {
-	proxy := &tcpProxy{defaultHostname: "www.example.com", hostnames: []string{"*.example.com"}}
+	frontend := &frontend{defaultHostname: "www.example.com", hostnames: []string{"*.example.com"}}
 
 	tests := []struct {
 		serverName string
@@ -19,7 +19,7 @@ func TestBackendHostname(t *testing.T) {
 	}
 
 	for _, test := range tests {
-		got, ok := proxy.backendHostname(test.serverName)
+		got, ok := frontend.backendHostname(test.serverName)
 		if got != test.want || ok != test.wantOK {
 			t.Errorf("backendHostname(%q) = %q, %v, want %q, %v", test.serverName, got, ok, test.want, test.wantOK)
 		}
@@ -27,9 +27,9 @@ func TestBackendHostname(t *testing.T) {
 }
 
 func TestBackendHostnameWithoutDefault(t *testing.T) {
-	proxy := &tcpProxy{}
+	frontend := &frontend{}
 
-	if _, ok := proxy.backendHostname(""); ok {
+	if _, ok := frontend.backendHostname(""); ok {
 		t.Error("a client without a server name and no default should be refused")
 	}
 }

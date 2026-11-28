@@ -15,9 +15,17 @@ func sourceAddr(prefix netip.Prefix, client netip.Addr) netip.Addr {
 	return netip.AddrFrom16(address)
 }
 
-// setSourceOptions lets the socket bind to the NAT46 source address, even before the local route for
-// the /96 exists, and share the client's source port with other connections.
-func setSourceOptions(socket syscall.RawConn) error {
+// ipv6DontFrag is IPV6_DONTFRAG from linux/in6.h, which the syscall package lacks.
+const ipv6DontFrag = 62
+
+// setSourceOptions lets the socket bind to the NAT46 source address, even before the local route for the /96
+// exists.
+//
+// A TCP socket may share the client's source port with other connections, because the kernel keeps TCP
+// connections apart by both ends. A UDP socket may not: two sockets on the same address and port could both
+// get the backend's replies, so the second bind fails and the dialer picks another port. UDP sockets also
+// never fragment.
+func setSourceOptions(socket syscall.RawConn, udp bool) error {
 	var optionErr error
 
 	err := socket.Control(func(fd uintptr) {
@@ -26,7 +34,11 @@ func setSourceOptions(socket syscall.RawConn) error {
 			return
 		}
 
-		optionErr = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_REUSEADDR, 1)
+		if udp {
+			optionErr = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_IPV6, ipv6DontFrag, 1)
+		} else {
+			optionErr = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_REUSEADDR, 1)
+		}
 	})
 	if err != nil {
 		return err

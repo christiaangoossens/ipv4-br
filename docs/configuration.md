@@ -1,7 +1,6 @@
 # Configuration
 
-The proxy reads `/etc/ipv4-br/config.yaml` by default. It's strict: a misspelled option stops it from starting,
-so a typo never goes unnoticed.
+The proxy reads `/etc/ipv4-br/config.yaml` by default. It's strict: a misspelled option stops it from starting, so a typo never goes unnoticed.
 
 This example shows every option:
 
@@ -14,10 +13,13 @@ resolver: "[2001:db8::53]:53"
 proxy_source: 64:ff9b:1::/96
 
 proxies:
-  # Websites
+  # Websites, over HTTPS and HTTP/3
   - name: web
     listen: [192.0.2.100]
+    # TCP ports for TLS
     tls: [443]
+    # Optional: UDP ports for QUIC
+    quic: [443]
     backends:
       - 2001:db8:aaaa:100::/56
 
@@ -40,20 +42,15 @@ limits:
   max_per_client: 1000
 ```
 
-When you run the proxy on several hosts, only `proxy_source` is different per host (see
-[Deployment](deployment.md#running-on-several-hosts)).
+When you run the proxy on several hosts, only `proxy_source` is different per host (see [Deployment](deployment.md#running-on-several-hosts)).
 
 ## Backends
 
-`backends` lists where your servers are. The proxy only connects to addresses in these ranges, so that nobody
-can use it to reach other places.
+`backends` lists where your servers are. The proxy only connects to addresses in these ranges, so that nobody can use it to reach other places.
 
-**Only list the networks your servers are in.** Never list a NAT64 prefix. Anyone can create a DNS record that
-points into it, and then the proxy would happily take them anywhere on the IPv4 internet.
+**Only list the networks your servers are in.** Never list a NAT64 prefix. Anyone can create a DNS record that points into it, and then the proxy would happily take them anywhere on the IPv4 internet.
 
-As an extra safety net, the proxy always refuses special addresses, whatever `backends` says: loopback,
-link-local, multicast, NAT64 prefixes (`64:ff9b::/96` and `64:ff9b:1::/48`), and tunnel addresses (Teredo,
-6to4 and SRv6).
+As an extra safety net, the proxy always refuses special addresses, whatever `backends` says: loopback, link-local, multicast, NAT64 prefixes (`64:ff9b::/96` and `64:ff9b:1::/48`), and tunnel addresses (Teredo, 6to4 and SRv6).
 
 ## Server names
 
@@ -63,12 +60,12 @@ The proxy only accepts real hostnames. A visitor gets a TLS error (`unrecognized
 - ask for a name that `hostnames` doesn't allow;
 - send no name at all, and there's no `default_hostname`.
 
+Over QUIC, the proxy doesn't answer such a visitor at all. Browsers then use TLS over TCP, as they do on networks that block QUIC.
+
 ## Command-line options
 
 - `-config`: where the config file is.
-- `-run`: which part to run, `all` (the default) or `proxy`. This lets you give each part its own systemd
-  service.
+- `-run`: which part to run, `all` (the default) or `proxy`. This lets you give each part its own systemd service.
 - `-log-level`: how much to log: `debug`, `info` (the default), `warn` or `error`.
 
-  At `info`, every connection is logged with the visitor's address, the website name and the server it went
-  to. If you'd rather not keep that, use `error`.
+  At `info`, every connection is logged with the visitor's address, the website name and the server it went to. If you'd rather not keep that, use `error`.

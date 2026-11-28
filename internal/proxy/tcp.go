@@ -1,4 +1,4 @@
-// Package proxy forwards IPv4 client connections to the IPv6 backend named in their ClientHello.
+// Package proxy forwards IPv4 clients to the IPv6 backend they ask for by name.
 package proxy
 
 import (
@@ -10,7 +10,6 @@ import (
 	"net"
 	"time"
 
-	"github.com/christiaangoossens/ipv4-br/internal/backend"
 	"github.com/christiaangoossens/ipv4-br/internal/clienthello"
 )
 
@@ -27,18 +26,14 @@ const (
 // usable server name.
 var alertUnrecognizedName = []byte{21, 3, 1, 0, 2, 2, 112}
 
-// tcpProxy forwards TLS connections to the backend that their server name resolves to. The hostnames and
-// defaultHostname settings are those of config.Proxy.
-type tcpProxy struct {
-	name            string
-	dialer          *backend.Dialer
-	hostnames       []string
-	defaultHostname string
-	limits          *limiter
+// tcpListener forwards TLS connections to the backend that their server name resolves to.
+type tcpListener struct {
+	*net.TCPListener
+	frontend *frontend
 }
 
-// serve accepts connections on listener until the listener is closed.
-func (proxy *tcpProxy) serve(listener *net.TCPListener) {
+// serve accepts connections until the listener is closed.
+func (listener *tcpListener) serve() {
 	for {
 		client, err := listener.AcceptTCP()
 		if errors.Is(err, net.ErrClosed) {
@@ -47,31 +42,33 @@ func (proxy *tcpProxy) serve(listener *net.TCPListener) {
 
 		if err != nil {
 			// For example out of file descriptors: wait a moment instead of spinning.
-			slog.Warn("accepting connection", "proxy", proxy.name, "error", err)
+			slog.Warn("accepting connection", "proxy", listener.frontend.name, "error", err)
 			time.Sleep(100 * time.Millisecond)
 
 			continue
 		}
 
-		go proxy.handle(client)
+		go listener.handle(client)
 	}
 }
 
 // handle proxies one client connection, and closes it when done.
-func (proxy *tcpProxy) handle(client *net.TCPConn) {
+func (listener *tcpListener) handle(client *net.TCPConn) {
 	defer client.Close()
-	defer recoverPanic(proxy.name)
+
+	frontend := listener.frontend
+	defer recoverPanic(frontend.name)
 
 	clientAddr := client.RemoteAddr().(*net.TCPAddr).AddrPort()
-	log := slog.With("proxy", proxy.name, "client", clientAddr)
+	log := slog.With("proxy", frontend.name, "client", clientAddr)
 
-	if !proxy.limits.acquire(clientAddr.Addr()) {
+	if !frontend.limits.acquire(clientAddr.Addr()) {
 		log.Info("connection limit reached")
 
 		return
 	}
 
-	defer proxy.limits.release(clientAddr.Addr())
+	defer frontend.limits.release(clientAddr.Addr())
 
 	serverName, peeked, err := readHello(client)
 	if err != nil {
@@ -80,7 +77,7 @@ func (proxy *tcpProxy) handle(client *net.TCPConn) {
 		return
 	}
 
-	name, ok := proxy.backendHostname(serverName)
+	name, ok := frontend.backendHostname(serverName)
 	if !ok {
 		log.Debug("no usable server name", "server_name", serverName)
 		client.Write(alertUnrecognizedName)
@@ -90,15 +87,9 @@ func (proxy *tcpProxy) handle(client *net.TCPConn) {
 
 	port := client.LocalAddr().(*net.TCPAddr).AddrPort().Port()
 
-	backendConn, err := proxy.dialer.DialTCP(context.Background(), name, clientAddr, port)
-	if errors.Is(err, backend.ErrDenied) || errors.Is(err, backend.ErrNotAllowed) {
-		log.Debug("backend not allowed", "hostname", name, "error", err)
-
-		return
-	}
-
+	backendConn, err := frontend.dialer.DialTCP(context.Background(), name, clientAddr, port)
 	if err != nil {
-		log.Info("connecting to backend", "hostname", name, "error", err)
+		logDialError(log, name, err)
 
 		return
 	}
@@ -150,11 +141,4 @@ func pipe(client, backendConn *net.TCPConn) {
 	client.CloseWrite()
 
 	<-done
-}
-
-// recoverPanic logs a panic in a connection handler, so one bad connection never stops the whole proxy.
-func recoverPanic(proxyName string) {
-	if recovered := recover(); recovered != nil {
-		slog.Error("panic while handling a connection", "proxy", proxyName, "panic", recovered)
-	}
 }

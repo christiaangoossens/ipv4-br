@@ -15,6 +15,9 @@ const (
 	maxClientHelloLength     = 1 << 14
 )
 
+// MaxHandshakeLength is the size of the longest ClientHello we accept, with its handshake header.
+const MaxHandshakeLength = handshakeHeaderLength + maxClientHelloLength
+
 // ReadServerName reads TLS records from r until it has a whole ClientHello, and returns its server name. It
 // reads exactly the records it needs, so everything after them is still unread.
 func ReadServerName(r io.Reader) (string, error) {
@@ -28,23 +31,36 @@ func ReadServerName(r io.Reader) (string, error) {
 
 		message = append(message, fragment...)
 
-		if len(message) < handshakeHeaderLength {
-			continue
-		}
-
-		if message[0] != handshakeTypeClientHello {
-			return "", fmt.Errorf("%w: handshake type %d", ErrInvalid, message[0])
-		}
-
-		length := int(message[1])<<16 | int(message[2])<<8 | int(message[3])
-		if length > maxClientHelloLength {
-			return "", fmt.Errorf("%w: %d bytes is too long", ErrInvalid, length)
-		}
-
-		if len(message) >= handshakeHeaderLength+length {
-			return parse(message[handshakeHeaderLength : handshakeHeaderLength+length])
+		serverName, complete, err := ParseHandshake(message)
+		if err != nil || complete {
+			return serverName, err
 		}
 	}
+}
+
+// ParseHandshake returns the server name once message holds a whole ClientHello handshake message (RFC 8446
+// Section 4), and false while it needs more.
+func ParseHandshake(message []byte) (string, bool, error) {
+	if len(message) < handshakeHeaderLength {
+		return "", false, nil
+	}
+
+	if message[0] != handshakeTypeClientHello {
+		return "", false, fmt.Errorf("%w: handshake type %d", ErrInvalid, message[0])
+	}
+
+	length := int(message[1])<<16 | int(message[2])<<8 | int(message[3])
+	if length > maxClientHelloLength {
+		return "", false, fmt.Errorf("%w: %d bytes is too long", ErrInvalid, length)
+	}
+
+	if len(message) < handshakeHeaderLength+length {
+		return "", false, nil
+	}
+
+	serverName, err := parse(message[handshakeHeaderLength : handshakeHeaderLength+length])
+
+	return serverName, err == nil, err
 }
 
 // readHandshakeRecord reads one TLS record (RFC 8446 Section 5.1) and returns its fragment.
