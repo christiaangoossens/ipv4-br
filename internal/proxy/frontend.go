@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"time"
 
 	"github.com/christiaangoossens/ipv4-br/internal/backend"
 	"github.com/christiaangoossens/ipv4-br/internal/config"
@@ -18,11 +19,12 @@ type frontend struct {
 	hostnames       []string
 	defaultHostname string
 	limits          *limiter
+	stats           *stats
 }
 
-// newFrontend builds a frontend for one config entry. The resolver is shared by all of them, the limits by all
-// frontends of one protocol.
-func newFrontend(cfg *config.Config, settings config.Proxy, resolver *net.Resolver, limits *limiter) *frontend {
+// newFrontend builds a frontend for one config entry and protocol. The resolver is shared by all of them, the
+// limits by all frontends of one protocol.
+func newFrontend(cfg *config.Config, settings config.Proxy, protocol string, resolver *net.Resolver, limits *limiter) *frontend {
 	var denied []netip.Prefix
 	if cfg.SIIT != nil {
 		denied = append(denied, cfg.SIIT.Prefix)
@@ -39,14 +41,24 @@ func newFrontend(cfg *config.Config, settings config.Proxy, resolver *net.Resolv
 		hostnames:       settings.Hostnames,
 		defaultHostname: settings.DefaultHostname,
 		limits:          limits,
+		stats:           &stats{proxy: settings.Name, protocol: protocol},
+	}
+}
+
+// finishDial counts a dial to the backend for name that started at start, and logs why it failed, if it did.
+func (frontend *frontend) finishDial(log *slog.Logger, name string, start time.Time, err error) {
+	frontend.stats.dials.Add(1)
+	frontend.stats.dialNanos.Add(int64(time.Since(start)))
+
+	if err != nil {
+		frontend.stats.dialFailed.Add(1)
+		logDialError(log, name, err)
 	}
 }
 
 // logDialError logs why connecting to the backend for name failed. Refusals by the policy and DNS errors are only
 // logged at debug level, because anyone can cause them with a DNS record or a name of their own.
 func logDialError(log *slog.Logger, name string, err error) {
-	counts.dialFailed.Add(1)
-
 	var dnsError *net.DNSError
 
 	if errors.Is(err, backend.ErrDenied) || errors.Is(err, backend.ErrNotAllowed) || errors.As(err, &dnsError) {

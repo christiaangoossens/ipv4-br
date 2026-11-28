@@ -22,12 +22,15 @@ func Run(ctx context.Context, cfg *config.Config) error {
 	tcpLimits := newLimiter(cfg.Limits.MaxConnections, cfg.Limits.MaxPerClient)
 	udpLimits := newLimiter(cfg.Limits.MaxConnections, cfg.Limits.MaxPerClient)
 
-	listeners, err := listenAll(ctx, cfg, tcpLimits, udpLimits)
+	listeners, all, err := listenAll(ctx, cfg, tcpLimits, udpLimits)
 	if err != nil {
 		return err
 	}
 
-	go counts.report(ctx, tcpLimits, udpLimits)
+	limits := map[string]*limiter{"tcp": tcpLimits, "udp": udpLimits}
+	registerMetrics(all, limits, cfg.Limits.MaxConnections)
+
+	go report(ctx, all, limits)
 
 	var wg sync.WaitGroup
 
@@ -43,16 +46,20 @@ func Run(ctx context.Context, cfg *config.Config) error {
 	return nil
 }
 
-// listenAll opens the listeners of every proxy, with tcpLimits for TCP and udpLimits for UDP. On an error, it
-// closes the ones it already opened.
-func listenAll(ctx context.Context, cfg *config.Config, tcpLimits, udpLimits *limiter) ([]listener, error) {
+// listenAll opens the listeners of every proxy, with tcpLimits for TCP and udpLimits for UDP. It also returns the
+// stats of every frontend. On an error, it closes the listeners it already opened.
+func listenAll(ctx context.Context, cfg *config.Config, tcpLimits, udpLimits *limiter) ([]listener, []*stats, error) {
 	resolver := backend.NewResolver(cfg.Resolver)
 
-	var listeners []listener
+	var (
+		listeners []listener
+		all       []*stats
+	)
 
 	for _, settings := range cfg.Proxies {
-		tcpFrontend := newFrontend(cfg, settings, resolver, tcpLimits)
-		udpFrontend := newFrontend(cfg, settings, resolver, udpLimits)
+		tcpFrontend := newFrontend(cfg, settings, "tcp", resolver, tcpLimits)
+		udpFrontend := newFrontend(cfg, settings, "udp", resolver, udpLimits)
+		all = append(all, tcpFrontend.stats, udpFrontend.stats)
 
 		opened, err := listenFrontend(ctx, tcpFrontend, udpFrontend, settings)
 		listeners = append(listeners, opened...)
@@ -60,11 +67,11 @@ func listenAll(ctx context.Context, cfg *config.Config, tcpLimits, udpLimits *li
 		if err != nil {
 			closeAll(listeners)
 
-			return nil, fmt.Errorf("proxy %s: %w", settings.Name, err)
+			return nil, nil, fmt.Errorf("proxy %s: %w", settings.Name, err)
 		}
 	}
 
-	return listeners, nil
+	return listeners, all, nil
 }
 
 // listenFrontend opens the listeners of one proxy, with tcpFrontend for TCP and udpFrontend for UDP. On an error,

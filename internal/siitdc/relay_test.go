@@ -63,8 +63,9 @@ func newTestRelay(t *testing.T, maxPPS int) *relay {
 }
 
 func TestRelayTranslatesBothWays(t *testing.T) {
+	ipv4Packet := udpPacket(t, client, server, 64)
 	tun := &fakeTun{reads: [][]byte{
-		udpPacket(t, client, server, 64),
+		ipv4Packet,
 		udpPacket(t, serverIPv6, clientIPv6, 64),
 		{0x00, 0x01, 0x02},
 	}}
@@ -75,8 +76,13 @@ func TestRelayTranslatesBothWays(t *testing.T) {
 		t.Fatalf("relay: %v", err)
 	}
 
-	if relay.stats.translated.Load() != 2 || relay.stats.dropped.Load() != 1 {
-		t.Errorf("counted %d translated and %d dropped, want 2 and 1", relay.stats.translated.Load(), relay.stats.dropped.Load())
+	translated := &relay.stats.translated
+	if translated[ipv4ToIPv6].Load() != 1 || translated[ipv6ToIPv4].Load() != 1 || relay.stats.dropped[unknownVersion].Load() != 1 {
+		t.Errorf("counted %d and %d translated and %d dropped, want 1, 1 and 1", translated[ipv4ToIPv6].Load(), translated[ipv6ToIPv4].Load(), relay.stats.dropped.total())
+	}
+
+	if bytes := relay.stats.bytes[ipv4ToIPv6].Load(); bytes != int64(len(ipv4Packet)) {
+		t.Errorf("counted %d bytes from IPv4, want %d", bytes, len(ipv4Packet))
 	}
 
 	if len(tun.writes) != 2 {
@@ -108,8 +114,8 @@ func TestRelayAnswersWithICMPErrors(t *testing.T) {
 		t.Errorf("got %v, want one ICMP error to %v", tun.writes, client)
 	}
 
-	if relay.stats.icmpErrors.Load() != 1 || relay.stats.dropped.Load() != 1 {
-		t.Errorf("counted %d ICMP errors and %d dropped, want 1 and 1", relay.stats.icmpErrors.Load(), relay.stats.dropped.Load())
+	if relay.stats.icmpErrors[ipv4ToIPv6].Load() != 1 || relay.stats.dropped[ipv4ToIPv6].Load() != 1 {
+		t.Errorf("counted %d ICMP errors and %d dropped, want 1 and 1", relay.stats.icmpErrors.total(), relay.stats.dropped.total())
 	}
 }
 
@@ -131,8 +137,8 @@ func TestRelayDropsFakedSources(t *testing.T) {
 		t.Errorf("wrote %v, want nothing", tun.writes)
 	}
 
-	if relay.stats.spoofed.Load() != 2 {
-		t.Errorf("counted %d spoofed packets, want 2", relay.stats.spoofed.Load())
+	if relay.stats.spoofed[ipv4ToIPv6].Load() != 1 || relay.stats.spoofed[ipv6ToIPv4].Load() != 1 {
+		t.Errorf("counted %d spoofed packets, want 1 in each direction", relay.stats.spoofed.total())
 	}
 }
 
@@ -156,8 +162,8 @@ func TestRelayLogsZeroChecksums(t *testing.T) {
 		t.Fatalf("relay: %v", err)
 	}
 
-	if relay.stats.dropped.Load() != 2 {
-		t.Errorf("counted %d dropped packets, want 2", relay.stats.dropped.Load())
+	if relay.stats.dropped[ipv6ToIPv4].Load() != 2 {
+		t.Errorf("counted %d dropped packets, want 2", relay.stats.dropped.total())
 	}
 
 	if lines := strings.Count(logs.String(), "UDP checksum is zero"); lines != 1 {

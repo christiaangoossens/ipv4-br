@@ -5,7 +5,6 @@ import (
 	"net"
 	"net/netip"
 	"strings"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -117,6 +116,7 @@ func newTestFrontend() *frontend {
 		},
 		hostnames: []string{"*.example.com"},
 		limits:    newLimiter(10, 10),
+		stats:     &stats{proxy: "test", protocol: "tcp"},
 	}
 }
 
@@ -128,20 +128,18 @@ func TestTCPRefusesClients(t *testing.T) {
 		frontend   *frontend
 		serverName string
 		wantAlert  bool
-		counter    *atomic.Int64
+		result     string
 	}{
-		"no server name":          {newTestFrontend(), "", true, &counts.rejected},
-		"server name not allowed": {newTestFrontend(), "www.example.org", true, &counts.rejected},
-		"connection limit":        {noRoom, "www.example.com", false, &counts.tcpRefused},
+		"no server name":          {newTestFrontend(), "", true, "rejected"},
+		"server name not allowed": {newTestFrontend(), "www.example.org", true, "rejected"},
+		"connection limit":        {noRoom, "www.example.com", false, "refused"},
 	}
 
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
-			before := test.counter.Load()
-
 			defer func() {
-				if test.counter.Load() != before+1 {
-					t.Errorf("the statistics counted %d refusals, want 1", test.counter.Load()-before)
+				if counted := test.frontend.stats.counters()[test.result].Load(); counted != 1 {
+					t.Errorf("counted %d connections as %s, want 1", counted, test.result)
 				}
 			}()
 

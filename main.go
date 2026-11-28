@@ -14,6 +14,7 @@ import (
 	"syscall"
 
 	"github.com/christiaangoossens/ipv4-br/internal/config"
+	"github.com/christiaangoossens/ipv4-br/internal/metrics"
 	"github.com/christiaangoossens/ipv4-br/internal/proxy"
 	"github.com/christiaangoossens/ipv4-br/internal/siitdc"
 )
@@ -31,6 +32,7 @@ func main() {
 	configPath := flag.String("config", "/etc/ipv4-br/config.yaml", "path to the config file")
 	run := flag.String("run", "all", "what to run: all, or one service name")
 	logLevel := flag.String("log-level", "info", "minimum log level: debug, info, warn or error")
+	metricsAddress := flag.String("metrics", "", "address to serve Prometheus metrics on at /metrics, such as [::1]:10081; off when empty")
 	flag.Parse()
 
 	if err := setupLogging(*logLevel); err != nil {
@@ -48,6 +50,12 @@ func main() {
 	if err != nil {
 		slog.Error("selecting services", "error", err)
 		os.Exit(2)
+	}
+
+	if *metricsAddress != "" {
+		selected["metrics"] = func(ctx context.Context, _ *config.Config) error {
+			return metrics.Serve(ctx, *metricsAddress)
+		}
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -72,10 +80,11 @@ func setupLogging(level string) error {
 	return nil
 }
 
-// selectServices returns the services that the -run flag names: all of them, or one by name.
+// selectServices returns the services that the -run flag names: all of them, or one by name. The caller may add
+// to the map it returns.
 func selectServices(run string) (map[string]service, error) {
 	if run == "all" {
-		return services, nil
+		return maps.Clone(services), nil
 	}
 
 	selected, found := services[run]

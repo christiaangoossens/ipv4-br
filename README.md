@@ -39,6 +39,7 @@ CGO_ENABLED=0 go build -trimpath
 - [Configuration](docs/configuration.md): every option, with examples.
 - [Backend requirements](docs/backends.md): what your servers need to be reachable over IPv4.
 - [Announcing with Bird](docs/bird.md): announcing the addresses, and withdrawing them when ipv4-br stops.
+- [Metrics](docs/metrics.md): Prometheus metrics, a Grafana dashboard and example alerts.
 
 ## Development
 

@@ -145,16 +145,18 @@ sysctl -w net.core.rmem_max=4194304
 
 The proxy logs one line per connection, which journald limits to 10,000 lines per 30 seconds by default, and then drops every line of the service, warnings too. If you expect more connections than that, raise `LogRateLimitBurst=` in the unit, or run with `-log-level warn`.
 
-Once a minute, the proxy also logs what happened in that minute, for example:
+With `-log-level debug`, the proxy also logs once a minute what happened in that minute, one line for TCP and one for UDP, for example:
 
 ```
-level=INFO msg="connections in the last minute" proxied=1520 tcp_refused=0 udp_refused=37 rejected=12 dial_failed=3 unproven=40 dropped_datagrams=0 open_tcp=210 open_udp=45
+level=INFO msg="connections in the last minute" protocol=udp proxied=1520 refused=37 rejected=12 dial_failed=3 unproven=40 dropped_datagrams=0 open=45
 ```
 
-- `tcp_refused` and `udp_refused`: connections over a limit. If real visitors hit these, raise the `limits`.
+- `refused`: connections over a limit. If real visitors hit these, raise the `limits`.
 - `rejected`: no ClientHello or request in time, or a name that isn't allowed. Mostly scanners.
 - `dial_failed`: the backend couldn't be reached, wasn't allowed, or its name didn't resolve.
 - `unproven`: QUIC sessions whose visitor never answered your server, often from faked addresses. Many of these means a flood.
 - `dropped_datagrams`: datagrams a busy connection couldn't take in time. Many of these means the proxy is short on CPU.
 
-These lines are at the info level, so `-log-level warn` hides them too.
+- `open`: connections open right now.
+
+The same numbers, and more, are available as [Prometheus metrics](metrics.md).

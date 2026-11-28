@@ -102,7 +102,7 @@ func (listener *udpListener) dispatch(client netip.AddrPort, datagram []byte) {
 	case session.incoming <- datagram:
 	default:
 		// The session can't keep up, so drop the datagram, as a busy network would.
-		counts.droppedDatagrams.Add(1)
+		listener.frontend.stats.droppedDatagrams.Add(1)
 	}
 }
 
@@ -111,7 +111,7 @@ func (listener *udpListener) start(client netip.AddrPort) *udpSession {
 	if !listener.frontend.limits.acquire(client.Addr()) {
 		// Debug: one spoofed datagram would otherwise make a log line.
 		slog.Debug("connection limit reached", "proxy", listener.frontend.name, "client", client)
-		counts.udpRefused.Add(1)
+		listener.frontend.stats.refused.Add(1)
 
 		return nil
 	}

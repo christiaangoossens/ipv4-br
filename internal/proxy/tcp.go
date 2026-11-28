@@ -81,7 +81,7 @@ func (listener *tcpListener) handle(client *net.TCPConn) {
 	if !frontend.limits.acquire(clientAddr.Addr()) {
 		// Debug, because a flood would otherwise also flood the logs.
 		log.Debug("connection limit reached")
-		counts.tcpRefused.Add(1)
+		frontend.stats.refused.Add(1)
 
 		return
 	}
@@ -102,7 +102,7 @@ func (listener *tcpListener) handle(client *net.TCPConn) {
 	serverName, peeked, err := peekName(client, read)
 	if err != nil {
 		log.Debug("reading server name", "error", err)
-		counts.rejected.Add(1)
+		frontend.stats.rejected.Add(1)
 
 		return
 	}
@@ -110,7 +110,7 @@ func (listener *tcpListener) handle(client *net.TCPConn) {
 	name, ok := frontend.backendHostname(serverName)
 	if !ok {
 		log.Debug("no usable server name", "server_name", serverName)
-		counts.rejected.Add(1)
+		frontend.stats.rejected.Add(1)
 		client.Write(refusal)
 
 		return
@@ -118,23 +118,26 @@ func (listener *tcpListener) handle(client *net.TCPConn) {
 
 	port := client.LocalAddr().(*net.TCPAddr).AddrPort().Port()
 
+	start := time.Now()
 	backendConn, err := frontend.dialer.DialTCP(context.Background(), name, clientAddr, port)
-	if err != nil {
-		logDialError(log, name, err)
+	frontend.finishDial(log, name, start, err)
 
+	if err != nil {
 		return
 	}
 
 	defer backendConn.Close()
 
 	log.Info("proxying", "hostname", name, "backend", backendConn.RemoteAddr())
-	counts.proxied.Add(1)
+	frontend.stats.proxied.Add(1)
 
 	if _, err := backendConn.Write(peeked); err != nil {
 		return
 	}
 
-	pipe(client, backendConn)
+	fromClient, toClient := pipe(client, backendConn)
+	frontend.stats.bytesFromClient.Add(int64(len(peeked)) + fromClient)
+	frontend.stats.bytesToClient.Add(toClient)
 }
 
 // peekName reads the server name with read within helloTimeout. It also returns the bytes it read, because the
@@ -177,22 +180,24 @@ func setUserTimeout(conn *net.TCPConn) error {
 	return optionErr
 }
 
-// pipe copies both directions until both are done. Between two *net.TCPConn, io.Copy uses splice(2), so the
-// data never leaves the kernel.
-func pipe(client, backendConn *net.TCPConn) {
+// pipe copies both directions until both are done, and returns the bytes copied from and to the client. Between
+// two *net.TCPConn, io.Copy uses splice(2), so the data never leaves the kernel.
+func pipe(client, backendConn *net.TCPConn) (fromClient, toClient int64) {
 	done := make(chan struct{})
 
 	go func() {
-		io.Copy(backendConn, client)
+		fromClient, _ = io.Copy(backendConn, client)
 		backendConn.CloseWrite()
 		close(done)
 	}()
 
-	io.Copy(client, backendConn)
+	toClient, _ = io.Copy(client, backendConn)
 	client.CloseWrite()
 
 	// The backend is done. A client that then stays silent would keep its place in the limits forever.
 	client.SetReadDeadline(time.Now().Add(halfCloseTimeout))
 
 	<-done
+
+	return fromClient, toClient
 }

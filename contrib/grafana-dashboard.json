@@ -1,0 +1,297 @@
+{
+  "title": "ipv4-br",
+  "uid": "ipv4-br",
+  "description": "Proxy, SIIT-DC translator and process metrics of ipv4-br.",
+  "tags": ["ipv4-br"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "graphTooltip": 1,
+  "refresh": "1m",
+  "time": { "from": "now-6h", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "label": "Data source",
+        "type": "datasource",
+        "query": "prometheus"
+      },
+      {
+        "name": "relay",
+        "label": "Border relay",
+        "description": "The instance without its port, so the proxy and SIIT-DC services of one host are selected together.",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "${datasource}" },
+        "query": { "query": "label_values(ipv4br_build_info, instance)", "refId": "relay" },
+        "regex": "/^(.*?)(?::[0-9]+)?$/",
+        "refresh": 2,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".+",
+        "current": { "text": "All", "value": "$__all" }
+      },
+      {
+        "name": "proxy",
+        "label": "Proxy",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "${datasource}" },
+        "query": { "query": "label_values(ipv4br_proxy_connections_total{instance=~\"$relay(:[0-9]+)?\"}, proxy)", "refId": "proxy" },
+        "refresh": 2,
+        "sort": 1,
+        "allValue": ".*",
+        "multi": true,
+        "includeAll": true,
+        "current": { "text": "All", "value": "$__all" }
+      }
+    ]
+  },
+  "panels": [
+    { "type": "row", "title": "Proxy", "collapsed": false, "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 }, "panels": [] },
+    {
+      "type": "timeseries",
+      "title": "Proxied connections",
+      "description": "New connections passed on to a backend, per second. A QUIC connection counts once the visitor answered the backend.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 1 },
+      "fieldConfig": { "defaults": { "unit": "cps" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (proxy, protocol) (rate(ipv4br_proxy_connections_total{instance=~\"$relay(:[0-9]+)?\", proxy=~\"$proxy\", result=\"proxied\"}[$__rate_interval]))",
+          "legendFormat": "{{proxy}} {{protocol}}"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Open connections",
+      "description": "Open connections over all proxies, and the limit for TCP and UDP each.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 1 },
+      "fieldConfig": {
+        "defaults": { "unit": "short" },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "limit" },
+            "properties": [
+              { "id": "custom.lineStyle", "value": { "fill": "dash", "dash": [10, 10] } },
+              { "id": "color", "value": { "mode": "fixed", "fixedColor": "red" } }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (protocol) (ipv4br_proxy_open_connections{instance=~\"$relay(:[0-9]+)?\"})",
+          "legendFormat": "{{protocol}}"
+        },
+        {
+          "refId": "B",
+          "expr": "max(ipv4br_proxy_max_connections{instance=~\"$relay(:[0-9]+)?\"})",
+          "legendFormat": "limit"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Connections not proxied",
+      "description": "Per second. refused: over a limit. rejected: no usable name in time, mostly scanners. dial_failed: the backend couldn't be reached or wasn't allowed. unproven: a QUIC visitor never answered the backend, often a faked address.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 1 },
+      "fieldConfig": { "defaults": { "unit": "cps" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (protocol, result) (rate(ipv4br_proxy_connections_total{instance=~\"$relay(:[0-9]+)?\", proxy=~\"$proxy\", result!=\"proxied\"}[$__rate_interval]))",
+          "legendFormat": "{{protocol}} {{result}}"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Proxy traffic",
+      "description": "Bits per second passed on. TCP traffic is counted when its connection closes, so long connections show up late.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 9 },
+      "fieldConfig": { "defaults": { "unit": "bps" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "8 * sum by (proxy, direction) (rate(ipv4br_proxy_bytes_total{instance=~\"$relay(:[0-9]+)?\", proxy=~\"$proxy\"}[$__rate_interval]))",
+          "legendFormat": "{{proxy}} {{direction}}"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Backend connect time",
+      "description": "Average time to connect to a backend, including the DNS lookup. A rise usually means a slow resolver or backend.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 9 },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (proxy) (rate(ipv4br_proxy_backend_dial_seconds_total{instance=~\"$relay(:[0-9]+)?\", proxy=~\"$proxy\"}[$__rate_interval])) / sum by (proxy) (rate(ipv4br_proxy_backend_dials_total{instance=~\"$relay(:[0-9]+)?\", proxy=~\"$proxy\"}[$__rate_interval]))",
+          "legendFormat": "{{proxy}}"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Dropped datagrams",
+      "description": "QUIC and DTLS datagrams dropped per second because their connection couldn't keep up. Many of these means the proxy is short on CPU.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 9 },
+      "fieldConfig": { "defaults": { "unit": "pps" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (proxy) (rate(ipv4br_proxy_dropped_datagrams_total{instance=~\"$relay(:[0-9]+)?\", proxy=~\"$proxy\"}[$__rate_interval]))",
+          "legendFormat": "{{proxy}}"
+        }
+      ]
+    },
+    { "type": "row", "title": "SIIT-DC", "collapsed": false, "gridPos": { "h": 1, "w": 24, "x": 0, "y": 17 }, "panels": [] },
+    {
+      "type": "timeseries",
+      "title": "Translated packets",
+      "description": "Packets translated per second.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 18 },
+      "fieldConfig": { "defaults": { "unit": "pps" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (direction) (rate(ipv4br_siit_packets_total{instance=~\"$relay(:[0-9]+)?\", result=\"translated\"}[$__rate_interval]))",
+          "legendFormat": "{{direction}}"
+        },
+        {
+          "refId": "B",
+          "expr": "max(ipv4br_siit_max_pps{instance=~\"$relay(:[0-9]+)?\"} > 0)",
+          "legendFormat": "max_pps"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Translated traffic",
+      "description": "Bits per second of the translated packets, as they came in.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 18 },
+      "fieldConfig": { "defaults": { "unit": "bps" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "8 * sum by (direction) (rate(ipv4br_siit_bytes_total{instance=~\"$relay(:[0-9]+)?\"}[$__rate_interval]))",
+          "legendFormat": "{{direction}}"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Packets not translated",
+      "description": "Per second. icmp_error: answered with an ICMP error. spoofed: faked source address. dropped: can't be translated. over_max_pps: over the max_pps limit. write_error: the tun device's queue was full.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 18 },
+      "fieldConfig": { "defaults": { "unit": "pps" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (direction, result) (rate(ipv4br_siit_packets_total{instance=~\"$relay(:[0-9]+)?\", result!=\"translated\"}[$__rate_interval]))",
+          "legendFormat": "{{direction}} {{result}}"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(ipv4br_siit_over_max_pps_total{instance=~\"$relay(:[0-9]+)?\"}[$__rate_interval]))",
+          "legendFormat": "over_max_pps"
+        },
+        {
+          "refId": "C",
+          "expr": "sum(rate(ipv4br_siit_write_errors_total{instance=~\"$relay(:[0-9]+)?\"}[$__rate_interval]))",
+          "legendFormat": "write_error"
+        }
+      ]
+    },
+    { "type": "row", "title": "Process", "collapsed": false, "gridPos": { "h": 1, "w": 24, "x": 0, "y": 26 }, "panels": [] },
+    {
+      "type": "timeseries",
+      "title": "CPU",
+      "description": "CPU used, in CPUs, next to the CPUs Go may use (GOMAXPROCS, which follows the CPUQuota of the unit).",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 8, "w": 6, "x": 0, "y": 27 },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(process_cpu_seconds_total{instance=~\"$relay(:[0-9]+)?\"}[$__rate_interval]) and on (instance) ipv4br_build_info",
+          "legendFormat": "{{instance}}"
+        },
+        {
+          "refId": "B",
+          "expr": "go_gomaxprocs{instance=~\"$relay(:[0-9]+)?\"} and on (instance) ipv4br_build_info",
+          "legendFormat": "{{instance}} GOMAXPROCS"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Memory",
+      "description": "resident: memory in RAM, compare with MemoryMax of the unit. go: memory held by the Go runtime, compare with GOMEMLIMIT.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 8, "w": 6, "x": 6, "y": 27 },
+      "fieldConfig": { "defaults": { "unit": "bytes" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "process_resident_memory_bytes{instance=~\"$relay(:[0-9]+)?\"} and on (instance) ipv4br_build_info",
+          "legendFormat": "{{instance}} resident"
+        },
+        {
+          "refId": "B",
+          "expr": "go_memory_bytes{instance=~\"$relay(:[0-9]+)?\"} and on (instance) ipv4br_build_info",
+          "legendFormat": "{{instance}} go"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Open files",
+      "description": "Open file descriptors, and the limit (LimitNOFILE). A TCP connection uses about 6, a UDP one 1.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 8, "w": 6, "x": 12, "y": 27 },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "process_open_fds{instance=~\"$relay(:[0-9]+)?\"} and on (instance) ipv4br_build_info",
+          "legendFormat": "{{instance}}"
+        },
+        {
+          "refId": "B",
+          "expr": "process_max_fds{instance=~\"$relay(:[0-9]+)?\"} and on (instance) ipv4br_build_info",
+          "legendFormat": "{{instance}} limit"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Goroutines",
+      "description": "Goroutines: about two per TCP connection and two per UDP connection, so this follows the open connections.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 8, "w": 6, "x": 18, "y": 27 },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "go_goroutines{instance=~\"$relay(:[0-9]+)?\"} and on (instance) ipv4br_build_info",
+          "legendFormat": "{{instance}}"
+        }
+      ]
+    }
+  ]
+}

@@ -74,7 +74,7 @@ func (session *udpSession) run() {
 	serverName, datagrams, dtls, err := session.readHello()
 	if err != nil {
 		log.Debug("reading ClientHello", "error", err)
-		counts.rejected.Add(1)
+		frontend.stats.rejected.Add(1)
 
 		return
 	}
@@ -82,17 +82,18 @@ func (session *udpSession) run() {
 	name, ok := frontend.backendHostname(serverName)
 	if !ok {
 		log.Debug("no usable server name", "server_name", serverName)
-		counts.rejected.Add(1)
+		frontend.stats.rejected.Add(1)
 
 		return
 	}
 
 	port := session.listener.LocalAddr().(*net.UDPAddr).AddrPort().Port()
 
+	start := time.Now()
 	backendConn, err := frontend.dialer.DialUDP(context.Background(), name, client, port)
-	if err != nil {
-		logDialError(log, name, err)
+	frontend.finishDial(log, name, start, err)
 
+	if err != nil {
 		return
 	}
 
@@ -102,6 +103,7 @@ func (session *udpSession) run() {
 
 	for _, datagram := range datagrams {
 		backendConn.Write(datagram)
+		frontend.stats.bytesFromClient.Add(int64(len(datagram)))
 	}
 
 	copied := make(chan struct{})
@@ -172,11 +174,13 @@ func (session *udpSession) readHello() (string, [][]byte, bool, error) {
 // Until the client proves its address is real, it only gets the short handshakeTimeout, and isn't logged yet: a
 // faked address could otherwise flood the logs. A datagram that is too big for the path to the backend is dropped.
 func (session *udpSession) copyToBackend(backendConn *net.UDPConn, established bool, log *slog.Logger) {
+	stats := session.listener.frontend.stats
+
 	timeout := handshakeTimeout
 	if established {
 		timeout = idleTimeout
 		log.Info("proxying")
-		counts.proxied.Add(1)
+		stats.proxied.Add(1)
 	}
 
 	timer := time.NewTimer(timeout)
@@ -186,11 +190,12 @@ func (session *udpSession) copyToBackend(backendConn *net.UDPConn, established b
 		select {
 		case datagram := <-session.incoming:
 			backendConn.Write(datagram)
+			stats.bytesFromClient.Add(int64(len(datagram)))
 
 			if !established && session.listener.sentToBackendID(session, datagram) {
 				established = true
 				log.Info("proxying")
-				counts.proxied.Add(1)
+				stats.proxied.Add(1)
 			}
 
 			if established {
@@ -199,7 +204,7 @@ func (session *udpSession) copyToBackend(backendConn *net.UDPConn, established b
 
 		case <-timer.C:
 			if !established {
-				counts.unproven.Add(1)
+				stats.unproven.Add(1)
 			}
 
 			return
@@ -232,5 +237,6 @@ func (session *udpSession) copyToClient(backendConn *net.UDPConn, first []byte) 
 		}
 
 		session.listener.WriteToUDPAddrPort(buffer[:n], session.client())
+		session.listener.frontend.stats.bytesToClient.Add(int64(n))
 	}
 }

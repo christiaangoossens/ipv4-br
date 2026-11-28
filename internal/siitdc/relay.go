@@ -101,31 +101,37 @@ func (relay *relay) run(tun io.ReadWriter) error {
 
 // translate returns the translated packet, the ICMP error to send back, or nothing for a packet to drop. It
 // drops faked sources that would turn into a server's own address, or into any IPv4 address the sender likes.
-func (relay *relay) translate(packet []byte) siit.Packet {
+func (relay *relay) translate(input []byte) siit.Packet {
 	var (
+		packet     = siit.Packet(input)
+		direction  direction
 		translated siit.Packet
 		err        error
 	)
 
-	switch packet := siit.Packet(packet); packet.Version() {
+	switch packet.Version() {
 	case 4:
+		direction = ipv4ToIPv6
+
 		if relay.isMapped(packet.Src()) {
-			relay.stats.spoofed.Add(1)
+			relay.stats.spoofed[direction].Add(1)
 
 			return nil
 		}
 
 		translated, err = relay.translator.TranslateIPv4(packet)
 	case 6:
+		direction = ipv6ToIPv4
+
 		if relay.prefix.Contains(packet.Src()) {
-			relay.stats.spoofed.Add(1)
+			relay.stats.spoofed[direction].Add(1)
 
 			return nil
 		}
 
 		translated, err = relay.translator.TranslateIPv6(packet)
 	default:
-		relay.stats.dropped.Add(1)
+		relay.stats.dropped[unknownVersion].Add(1)
 
 		return nil
 	}
@@ -133,24 +139,25 @@ func (relay *relay) translate(packet []byte) siit.Packet {
 	var reply *siit.TranslationError
 	if errors.As(err, &reply) {
 		if !relay.replies.allow(time.Now()) {
-			relay.stats.dropped.Add(1)
+			relay.stats.dropped[direction].Add(1)
 
 			return nil
 		}
 
-		relay.stats.icmpErrors.Add(1)
+		relay.stats.icmpErrors[direction].Add(1)
 
 		return reply.Reply
 	}
 
 	if err != nil {
-		relay.stats.dropped.Add(1)
+		relay.stats.dropped[direction].Add(1)
 		relay.logDrop(err)
 
 		return nil
 	}
 
-	relay.stats.translated.Add(1)
+	relay.stats.translated[direction].Add(1)
+	relay.stats.bytes[direction].Add(int64(len(input)))
 
 	return translated
 }
