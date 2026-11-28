@@ -33,6 +33,8 @@ type relay struct {
 
 	limit   rateLimit
 	replies rateLimit
+
+	stats stats
 }
 
 // newRelay returns a relay for the translator configuration, with at most maxPPS packets per second.
@@ -71,12 +73,23 @@ func (relay *relay) run(tun io.ReadWriter) error {
 			return err
 		}
 
-		if n == 0 || !relay.limit.allow(time.Now()) {
+		if n == 0 {
 			continue
 		}
 
-		if packet := relay.translate(buffer[:n]); len(packet) > 0 {
-			tun.Write(packet)
+		if !relay.limit.allow(time.Now()) {
+			relay.stats.overMaxPPS.Add(1)
+
+			continue
+		}
+
+		packet := relay.translate(buffer[:n])
+		if len(packet) == 0 {
+			continue
+		}
+
+		if _, err := tun.Write(packet); err != nil {
+			relay.stats.writeErrors.Add(1)
 		}
 	}
 }
@@ -92,32 +105,47 @@ func (relay *relay) translate(packet []byte) siit.Packet {
 	switch packet := siit.Packet(packet); packet.Version() {
 	case 4:
 		if relay.isMapped(packet.Src()) {
+			relay.stats.spoofed.Add(1)
+
 			return nil
 		}
 
 		translated, err = relay.translator.TranslateIPv4(packet)
 	case 6:
 		if relay.prefix.Contains(packet.Src()) {
+			relay.stats.spoofed.Add(1)
+
 			return nil
 		}
 
 		translated, err = relay.translator.TranslateIPv6(packet)
 	default:
+		relay.stats.dropped.Add(1)
+
 		return nil
 	}
 
 	var reply *siit.TranslationError
 	if errors.As(err, &reply) {
 		if !relay.replies.allow(time.Now()) {
+			relay.stats.dropped.Add(1)
+
 			return nil
 		}
+
+		relay.stats.icmpErrors.Add(1)
 
 		return reply.Reply
 	}
 
 	if err != nil {
 		slog.Debug("dropping packet", "error", err)
+		relay.stats.dropped.Add(1)
+
+		return nil
 	}
+
+	relay.stats.translated.Add(1)
 
 	return translated
 }

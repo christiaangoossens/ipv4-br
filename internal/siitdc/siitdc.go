@@ -41,6 +41,8 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		closeAll(queues)
 	}()
 
+	go relay.stats.report(ctx)
+
 	slog.Info("translating", "tun", cfg.SIIT.Tun, "queues", len(queues), "prefix", cfg.SIIT.Prefix, "mappings", len(translatorConfig.EAMTable))
 
 	return runQueues(relay, queues)

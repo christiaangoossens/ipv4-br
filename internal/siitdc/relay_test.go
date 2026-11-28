@@ -66,8 +66,14 @@ func TestRelayTranslatesBothWays(t *testing.T) {
 		{0x00, 0x01, 0x02},
 	}}
 
-	if err := newTestRelay(t, 0).run(tun); err != nil {
+	relay := newTestRelay(t, 0)
+
+	if err := relay.run(tun); err != nil {
 		t.Fatalf("relay: %v", err)
+	}
+
+	if relay.stats.translated.Load() != 2 || relay.stats.dropped.Load() != 1 {
+		t.Errorf("counted %d translated and %d dropped, want 2 and 1", relay.stats.translated.Load(), relay.stats.dropped.Load())
 	}
 
 	if len(tun.writes) != 2 {
@@ -98,6 +104,10 @@ func TestRelayAnswersWithICMPErrors(t *testing.T) {
 	if len(tun.writes) != 1 || tun.writes[0].Version() != 4 || tun.writes[0].Dst() != client {
 		t.Errorf("got %v, want one ICMP error to %v", tun.writes, client)
 	}
+
+	if relay.stats.icmpErrors.Load() != 1 || relay.stats.dropped.Load() != 1 {
+		t.Errorf("counted %d ICMP errors and %d dropped, want 1 and 1", relay.stats.icmpErrors.Load(), relay.stats.dropped.Load())
+	}
 }
 
 func TestRelayDropsFakedSources(t *testing.T) {
@@ -108,24 +118,36 @@ func TestRelayDropsFakedSources(t *testing.T) {
 		udpPacket(t, clientIPv6, clientIPv6, 64),
 	}}
 
-	if err := newTestRelay(t, 0).run(tun); err != nil {
+	relay := newTestRelay(t, 0)
+
+	if err := relay.run(tun); err != nil {
 		t.Fatalf("relay: %v", err)
 	}
 
 	if len(tun.writes) != 0 {
 		t.Errorf("wrote %v, want nothing", tun.writes)
 	}
+
+	if relay.stats.spoofed.Load() != 2 {
+		t.Errorf("counted %d spoofed packets, want 2", relay.stats.spoofed.Load())
+	}
 }
 
 func TestRelayRateLimit(t *testing.T) {
 	tun := &fakeTun{reads: [][]byte{udpPacket(t, client, server, 64), udpPacket(t, client, server, 64)}}
 
-	if err := newTestRelay(t, 1).run(tun); err != nil {
+	relay := newTestRelay(t, 1)
+
+	if err := relay.run(tun); err != nil {
 		t.Fatalf("relay: %v", err)
 	}
 
 	if len(tun.writes) != 1 {
 		t.Errorf("wrote %d packets with a limit of 1 per second, want 1", len(tun.writes))
+	}
+
+	if relay.stats.overMaxPPS.Load() != 1 {
+		t.Errorf("counted %d packets over max_pps, want 1", relay.stats.overMaxPPS.Load())
 	}
 }
 

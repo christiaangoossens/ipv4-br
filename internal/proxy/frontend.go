@@ -45,6 +45,8 @@ func newFrontend(cfg *config.Config, settings config.Proxy, resolver *net.Resolv
 // logDialError logs why connecting to the backend for name failed. Refusals by the policy and DNS errors are only
 // logged at debug level, because anyone can cause them with a DNS record or a name of their own.
 func logDialError(log *slog.Logger, name string, err error) {
+	counts.dialFailed.Add(1)
+
 	var dnsError *net.DNSError
 
 	if errors.Is(err, backend.ErrDenied) || errors.Is(err, backend.ErrNotAllowed) || errors.As(err, &dnsError) {

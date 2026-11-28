@@ -18,10 +18,16 @@ type listener interface {
 
 // Run starts every configured proxy and serves until ctx ends. It fails when it can't listen on an address.
 func Run(ctx context.Context, cfg *config.Config) error {
-	listeners, err := listenAll(ctx, cfg)
+	// UDP has its own limits: faked source addresses can fill them, but must not lock out TCP clients.
+	tcpLimits := newLimiter(cfg.Limits.MaxConnections, cfg.Limits.MaxPerClient)
+	udpLimits := newLimiter(cfg.Limits.MaxConnections, cfg.Limits.MaxPerClient)
+
+	listeners, err := listenAll(ctx, cfg, tcpLimits, udpLimits)
 	if err != nil {
 		return err
 	}
+
+	go counts.report(ctx, tcpLimits, udpLimits)
 
 	var wg sync.WaitGroup
 
@@ -37,11 +43,9 @@ func Run(ctx context.Context, cfg *config.Config) error {
 	return nil
 }
 
-// listenAll opens the listeners of every proxy. On an error, it closes the ones it already opened.
-func listenAll(ctx context.Context, cfg *config.Config) ([]listener, error) {
-	// UDP has its own limits: faked source addresses can fill them, but must not lock out TCP clients.
-	tcpLimits := newLimiter(cfg.Limits.MaxConnections, cfg.Limits.MaxPerClient)
-	udpLimits := newLimiter(cfg.Limits.MaxConnections, cfg.Limits.MaxPerClient)
+// listenAll opens the listeners of every proxy, with tcpLimits for TCP and udpLimits for UDP. On an error, it
+// closes the ones it already opened.
+func listenAll(ctx context.Context, cfg *config.Config, tcpLimits, udpLimits *limiter) ([]listener, error) {
 	resolver := backend.NewResolver(cfg.Resolver)
 
 	var listeners []listener

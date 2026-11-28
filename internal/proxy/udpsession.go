@@ -74,6 +74,7 @@ func (session *udpSession) run() {
 	serverName, datagrams, dtls, err := session.readHello()
 	if err != nil {
 		log.Debug("reading ClientHello", "error", err)
+		counts.rejected.Add(1)
 
 		return
 	}
@@ -81,6 +82,7 @@ func (session *udpSession) run() {
 	name, ok := frontend.backendHostname(serverName)
 	if !ok {
 		log.Debug("no usable server name", "server_name", serverName)
+		counts.rejected.Add(1)
 
 		return
 	}
@@ -174,6 +176,7 @@ func (session *udpSession) copyToBackend(backendConn *net.UDPConn, established b
 	if established {
 		timeout = idleTimeout
 		log.Info("proxying")
+		counts.proxied.Add(1)
 	}
 
 	timer := time.NewTimer(timeout)
@@ -187,6 +190,7 @@ func (session *udpSession) copyToBackend(backendConn *net.UDPConn, established b
 			if !established && session.listener.sentToBackendID(session, datagram) {
 				established = true
 				log.Info("proxying")
+				counts.proxied.Add(1)
 			}
 
 			if established {
@@ -194,6 +198,10 @@ func (session *udpSession) copyToBackend(backendConn *net.UDPConn, established b
 			}
 
 		case <-timer.C:
+			if !established {
+				counts.unproven.Add(1)
+			}
+
 			return
 
 		case <-session.listener.done:

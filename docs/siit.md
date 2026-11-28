@@ -133,6 +133,8 @@ UMask=0077
 CPUQuota=200%
 CPUWeight=50
 MemoryMax=256M
+# Go doesn't see MemoryMax, so tell it to free memory harder as it gets close, instead of being killed
+Environment=GOMEMLIMIT=230MiB
 
 [Install]
 WantedBy=multi-user.target
@@ -140,6 +142,7 @@ WantedBy=multi-user.target
 
 ## Things to know
 
+- **Statistics:** once a minute, the translator logs what happened to the packets in that minute, for example `translated=812345 icmp_errors=12 spoofed=0 dropped=40 over_max_pps=0 write_errors=0`. `spoofed` counts packets with a faked source (see below), and `dropped` counts packets it can't translate, such as unknown protocols, and ICMP errors over their limit of 1,000 per second. If `over_max_pps` grows while you aren't under attack, raise `max_pps`. `write_errors` usually means the kernel's queue on the tun device was full.
 - **Floods:** `max_pps` caps the packets per second over all mappings, in both directions, so a flood can't take all the CPU. A flood toward one server also slows down your servers' answers then. To keep one flooded address from crowding out the others, also limit per address in your firewall, for example with an nftables meter: `oifname "siit0" meter siit-flood { ip daddr limit rate over 20000/second } drop`.
 - **Faked addresses:** the translator drops IPv4 packets that claim to come from one of your mapped addresses, and IPv6 packets that claim to come from the SIIT prefix. Also filter at the edge of your network: drop IPv4 packets from the internet with your own addresses as the source (BCP 38), and only let packets into `siit0` from the interfaces they should come from. Treat the SIIT prefix like the internet in your servers' ACLs, never as a trusted internal network (RFC 7755 Section 5.1).
 - **Mail:** give a mail server a mapped address for port 25, and set the reverse DNS (PTR) and SPF records of that address.

@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/netip"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -127,14 +128,23 @@ func TestTCPRefusesClients(t *testing.T) {
 		frontend   *frontend
 		serverName string
 		wantAlert  bool
+		counter    *atomic.Int64
 	}{
-		"no server name":          {newTestFrontend(), "", true},
-		"server name not allowed": {newTestFrontend(), "www.example.org", true},
-		"connection limit":        {noRoom, "www.example.com", false},
+		"no server name":          {newTestFrontend(), "", true, &counts.rejected},
+		"server name not allowed": {newTestFrontend(), "www.example.org", true, &counts.rejected},
+		"connection limit":        {noRoom, "www.example.com", false, &counts.tcpRefused},
 	}
 
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
+			before := test.counter.Load()
+
+			defer func() {
+				if test.counter.Load() != before+1 {
+					t.Errorf("the statistics counted %d refusals, want 1", test.counter.Load()-before)
+				}
+			}()
+
 			conn, err := net.Dial("tcp4", startTCP(t, test.frontend, false))
 			if err != nil {
 				t.Fatalf("dial: %v", err)

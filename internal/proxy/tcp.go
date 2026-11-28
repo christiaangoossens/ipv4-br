@@ -81,6 +81,7 @@ func (listener *tcpListener) handle(client *net.TCPConn) {
 	if !frontend.limits.acquire(clientAddr.Addr()) {
 		// Debug, because a flood would otherwise also flood the logs.
 		log.Debug("connection limit reached")
+		counts.tcpRefused.Add(1)
 
 		return
 	}
@@ -101,6 +102,7 @@ func (listener *tcpListener) handle(client *net.TCPConn) {
 	serverName, peeked, err := peekName(client, read)
 	if err != nil {
 		log.Debug("reading server name", "error", err)
+		counts.rejected.Add(1)
 
 		return
 	}
@@ -108,6 +110,7 @@ func (listener *tcpListener) handle(client *net.TCPConn) {
 	name, ok := frontend.backendHostname(serverName)
 	if !ok {
 		log.Debug("no usable server name", "server_name", serverName)
+		counts.rejected.Add(1)
 		client.Write(refusal)
 
 		return
@@ -125,6 +128,7 @@ func (listener *tcpListener) handle(client *net.TCPConn) {
 	defer backendConn.Close()
 
 	log.Info("proxying", "hostname", name, "backend", backendConn.RemoteAddr())
+	counts.proxied.Add(1)
 
 	if _, err := backendConn.Write(peeked); err != nil {
 		return

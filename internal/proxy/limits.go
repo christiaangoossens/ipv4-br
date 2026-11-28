@@ -38,6 +38,14 @@ func (limits *limiter) acquire(client netip.Addr) bool {
 	return true
 }
 
+// open returns the number of open connections.
+func (limits *limiter) open() int {
+	limits.mutex.Lock()
+	defer limits.mutex.Unlock()
+
+	return limits.total
+}
+
 // release frees a connection that acquire reserved for client.
 func (limits *limiter) release(client netip.Addr) {
 	limits.mutex.Lock()
