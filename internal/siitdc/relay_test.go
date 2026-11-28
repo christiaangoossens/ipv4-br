@@ -5,7 +5,6 @@ import (
 	"net/netip"
 	"os"
 	"testing"
-	"time"
 
 	"github.com/christiaangoossens/go-siit"
 	"github.com/google/gopacket"
@@ -127,30 +126,6 @@ func TestRelayRateLimit(t *testing.T) {
 
 	if len(tun.writes) != 1 {
 		t.Errorf("wrote %d packets with a limit of 1 per second, want 1", len(tun.writes))
-	}
-}
-
-func TestRateLimit(t *testing.T) {
-	limit := rateLimit{max: 2}
-	start := time.Now()
-
-	first := limit.allow(start)
-	second := limit.allow(start)
-	third := limit.allow(start.Add(500 * time.Millisecond))
-
-	if !first || !second || third {
-		t.Errorf("with a limit of 2 per second, got %v, %v, %v for 3 packets", first, second, third)
-	}
-
-	if !limit.allow(start.Add(time.Second)) {
-		t.Error("the limit did not start over after a second")
-	}
-
-	unlimited := rateLimit{}
-	for range 100 {
-		if !unlimited.allow(start) {
-			t.Fatal("a limit of 0 refused a packet")
-		}
 	}
 }
 

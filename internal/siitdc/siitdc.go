@@ -5,6 +5,8 @@ package siitdc
 import (
 	"context"
 	"log/slog"
+	"os"
+	"runtime"
 
 	"github.com/christiaangoossens/ipv4-br/internal/config"
 )
@@ -28,17 +30,36 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		return err
 	}
 
-	tun, err := openTun(cfg.SIIT.Tun)
+	// One queue per CPU this process may use, which follows the CPUQuota of the systemd unit.
+	queues, err := openTun(cfg.SIIT.Tun, runtime.GOMAXPROCS(0))
 	if err != nil {
 		return err
 	}
 
 	go func() {
 		<-ctx.Done()
-		tun.Close()
+		closeAll(queues)
 	}()
 
-	slog.Info("translating", "tun", cfg.SIIT.Tun, "prefix", cfg.SIIT.Prefix, "mappings", len(translatorConfig.EAMTable))
+	slog.Info("translating", "tun", cfg.SIIT.Tun, "queues", len(queues), "prefix", cfg.SIIT.Prefix, "mappings", len(translatorConfig.EAMTable))
 
-	return relay.run(tun)
+	return runQueues(relay, queues)
+}
+
+// runQueues runs relay on every queue at the same time, until one of them stops. Then it stops the others too.
+func runQueues(relay *relay, queues []*os.File) error {
+	stopped := make(chan error, len(queues))
+
+	for _, queue := range queues {
+		go func() { stopped <- relay.run(queue) }()
+	}
+
+	err := <-stopped
+	closeAll(queues)
+
+	for range len(queues) - 1 {
+		<-stopped
+	}
+
+	return err
 }

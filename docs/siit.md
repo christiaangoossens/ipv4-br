@@ -26,7 +26,12 @@ MTUBytes=1280
 
 [Tun]
 User=ipv4-br
+MultiQueue=yes
 ```
+
+The translator opens one queue on the device for each CPU it may use (see `CPUQuota` below), and the kernel spreads the visitors' connections over them. On a device without `MultiQueue=yes`, the translator still works, but with only one queue, so it uses only one CPU. It logs a warning about this when it starts.
+
+systemd-networkd doesn't change a tun device that already exists. After changing the `.netdev` file, delete the device with `ip link delete siit0` and run `networkctl reload`, or reboot.
 
 ```ini
 # /etc/systemd/network/siit0.network
@@ -53,7 +58,7 @@ Destination=64:ff9b:1:0:0:1::/96
 
 In your network, announce the mapped IPv4 addresses to the internet, and route the SIIT prefix to this host. If your routing daemon installs the routes instead, set the same MTU there (in Bird: `krt_mtu = 1252`).
 
-The tun device holds only 500 packets while the translator waits for CPU, so give it room for bursts with a `.link` file:
+Each queue of the tun device holds only 500 packets while the translator waits for CPU, so give it room for bursts with a `.link` file:
 
 ```ini
 # /etc/systemd/network/siit0.link

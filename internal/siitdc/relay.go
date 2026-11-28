@@ -21,7 +21,7 @@ const (
 )
 
 // relay translates the packets on a tun device. Both IP versions use the same device: the kernel routes the
-// translated packet on.
+// translated packet on. It is safe for concurrent use.
 type relay struct {
 	translator *siit.Translator
 
@@ -56,7 +56,8 @@ func newRelay(config siit.Config, maxPPS int) (*relay, error) {
 	return relay, nil
 }
 
-// run reads packets from tun, translates them and writes them back, until tun is closed.
+// run reads packets from tun, translates them and writes them back, until tun is closed. It runs once for each
+// queue of the tun device, at the same time.
 func (relay *relay) run(tun io.ReadWriter) error {
 	buffer := make([]byte, maxPacketSize)
 
@@ -130,27 +131,4 @@ func (relay *relay) isMapped(address netip.Addr) bool {
 	}
 
 	return false
-}
-
-// rateLimit allows max packets per second, or any number when max is 0. Only one goroutine may use it.
-type rateLimit struct {
-	max    int
-	second time.Time
-	count  int
-}
-
-// allow reports whether a packet at now fits in the limit.
-func (limit *rateLimit) allow(now time.Time) bool {
-	if limit.max == 0 {
-		return true
-	}
-
-	if now.Sub(limit.second) >= time.Second {
-		limit.second = now
-		limit.count = 0
-	}
-
-	limit.count++
-
-	return limit.count <= limit.max
 }
