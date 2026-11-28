@@ -4,18 +4,60 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/netip"
 	"os"
 	"time"
 
 	"github.com/christiaangoossens/go-siit"
 )
 
-// maxPacketSize fits any packet a tun device hands out.
-const maxPacketSize = 65535
+const (
+	// maxPacketSize fits any packet a tun device hands out.
+	maxPacketSize = 65535
 
-// relay reads packets from tun, translates them and writes them back, until tun is closed. Both IP versions use
-// the same tun device: the kernel routes the translated packet on.
-func relay(tun io.ReadWriter, translator *siit.Translator, limit *rateLimit) error {
+	// maxRepliesPerSecond caps the ICMP errors the translator sends, so they can't be aimed at someone else with
+	// faked packets.
+	maxRepliesPerSecond = 1000
+)
+
+// relay translates the packets on a tun device. Both IP versions use the same device: the kernel routes the
+// translated packet on.
+type relay struct {
+	translator *siit.Translator
+
+	// mapped are the IPv4 addresses of the servers. A packet from the internet never comes from one of them.
+	mapped []netip.Prefix
+
+	// prefix is where the IPv4 internet appears in IPv6. A server never sends from it.
+	prefix netip.Prefix
+
+	limit   rateLimit
+	replies rateLimit
+}
+
+// newRelay returns a relay for the translator configuration, with at most maxPPS packets per second.
+func newRelay(config siit.Config, maxPPS int) (*relay, error) {
+	translator, err := siit.NewTranslator(config)
+	if err != nil {
+		return nil, err
+	}
+
+	relay := &relay{
+		translator: translator,
+		prefix:     config.NAT64Prefix,
+		limit:      rateLimit{max: maxPPS},
+		replies:    rateLimit{max: maxRepliesPerSecond},
+	}
+
+	for _, entry := range config.EAMTable {
+		relay.mapped = append(relay.mapped, entry.IPv4Prefix)
+	}
+
+	return relay, nil
+}
+
+// run reads packets from tun, translates them and writes them back, until tun is closed.
+func (relay *relay) run(tun io.ReadWriter) error {
 	buffer := make([]byte, maxPacketSize)
 
 	for {
@@ -28,34 +70,47 @@ func relay(tun io.ReadWriter, translator *siit.Translator, limit *rateLimit) err
 			return err
 		}
 
-		if n == 0 || !limit.allow(time.Now()) {
+		if n == 0 || !relay.limit.allow(time.Now()) {
 			continue
 		}
 
-		if packet := translate(translator, buffer[:n]); len(packet) > 0 {
+		if packet := relay.translate(buffer[:n]); len(packet) > 0 {
 			tun.Write(packet)
 		}
 	}
 }
 
-// translate returns the translated packet, the ICMP error to send back, or nothing for a packet to drop.
-func translate(translator *siit.Translator, packet []byte) siit.Packet {
+// translate returns the translated packet, the ICMP error to send back, or nothing for a packet to drop. It
+// drops faked sources that would turn into a server's own address, or into any IPv4 address the sender likes.
+func (relay *relay) translate(packet []byte) siit.Packet {
 	var (
 		translated siit.Packet
 		err        error
 	)
 
-	switch packet[0] >> 4 {
+	switch packet := siit.Packet(packet); packet.Version() {
 	case 4:
-		translated, err = translator.TranslateIPv4(packet)
+		if relay.isMapped(packet.Src()) {
+			return nil
+		}
+
+		translated, err = relay.translator.TranslateIPv4(packet)
 	case 6:
-		translated, err = translator.TranslateIPv6(packet)
+		if relay.prefix.Contains(packet.Src()) {
+			return nil
+		}
+
+		translated, err = relay.translator.TranslateIPv6(packet)
 	default:
 		return nil
 	}
 
 	var reply *siit.TranslationError
 	if errors.As(err, &reply) {
+		if !relay.replies.allow(time.Now()) {
+			return nil
+		}
+
 		return reply.Reply
 	}
 
@@ -64,6 +119,17 @@ func translate(translator *siit.Translator, packet []byte) siit.Packet {
 	}
 
 	return translated
+}
+
+// isMapped reports whether address is the IPv4 address of a server.
+func (relay *relay) isMapped(address netip.Addr) bool {
+	for _, prefix := range relay.mapped {
+		if prefix.Contains(address) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // rateLimit allows max packets per second, or any number when max is 0. Only one goroutine may use it.

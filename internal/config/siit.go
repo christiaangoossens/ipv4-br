@@ -24,7 +24,7 @@ type SIIT struct {
 	// MTU is the largest IPv6 packet the translator sends. Zero means 1280.
 	MTU uint32 `yaml:"mtu"`
 
-	// MaxPPS caps the packets per second over all mappings. Zero means no cap.
+	// MaxPPS caps the packets per second over all mappings, in both directions. Zero means no cap.
 	MaxPPS int `yaml:"max_pps"`
 
 	// Mappings give IPv4 addresses or prefixes to IPv6 servers (RFC 7757), such as "198.51.100.10: 2001:db8::25".
@@ -47,7 +47,8 @@ func (cfg *SIIT) Translator() (siit.Config, error) {
 	return translator, nil
 }
 
-// validate checks the translator settings. go-siit checks the mappings and the MTU, the rest is ours.
+// validate checks the translator settings. go-siit checks the mappings, the router address and the MTU; the rest
+// is ours.
 func (cfg *SIIT) validate(proxySource netip.Prefix) error {
 	if cfg.Tun == "" || len(cfg.Tun) > maxTunNameLength {
 		return fmt.Errorf("tun: needs a device name of 1 to %d characters", maxTunNameLength)
@@ -59,10 +60,6 @@ func (cfg *SIIT) validate(proxySource netip.Prefix) error {
 
 	if proxySource.IsValid() && cfg.Prefix.Overlaps(proxySource) {
 		return fmt.Errorf("prefix: overlaps proxy_source %v", proxySource)
-	}
-
-	if !cfg.Router.Is4() {
-		return fmt.Errorf("router: needs an IPv4 address, got %v", cfg.Router)
 	}
 
 	if cfg.MaxPPS < 0 {

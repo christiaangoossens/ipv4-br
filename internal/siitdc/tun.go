@@ -25,7 +25,7 @@ func openTun(name string) (*os.File, error) {
 	if errno != 0 {
 		syscall.Close(fd)
 
-		return nil, fmt.Errorf("attaching to tun device %s: %w", name, errno)
+		return nil, fmt.Errorf("attaching to tun device %s (does it exist, and belong to this user?): %w", name, errno)
 	}
 
 	// Non-blocking, so the Go runtime can wait for packets without a thread, and Close can interrupt it.

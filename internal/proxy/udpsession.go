@@ -96,7 +96,7 @@ func (session *udpSession) run() {
 
 	defer backendConn.Close()
 
-	log.Info("proxying", "hostname", name, "backend", backendConn.RemoteAddr())
+	log = log.With("hostname", name, "backend", backendConn.RemoteAddr())
 
 	for _, datagram := range datagrams {
 		backendConn.Write(datagram)
@@ -106,11 +106,11 @@ func (session *udpSession) run() {
 
 	go func() {
 		defer close(copied)
-		session.copyToClient(backendConn)
+		session.copyToClient(backendConn, datagrams[0])
 	}()
 
 	// The proxy doesn't check DTLS cookies, so a DTLS session doesn't wait for proof of the client's address.
-	session.copyToBackend(backendConn, dtls)
+	session.copyToBackend(backendConn, dtls, log)
 
 	// Stop copyToClient before the session is removed, so it can't add connection IDs after that.
 	backendConn.Close()
@@ -167,12 +167,13 @@ func (session *udpSession) readHello() (string, [][]byte, bool, error) {
 }
 
 // copyToBackend sends the client's datagrams to the backend until the client is idle or the listener closes.
-// Until the client proves its address is real, it only gets the short handshakeTimeout. A datagram that is too
-// big for the path to the backend is dropped.
-func (session *udpSession) copyToBackend(backendConn *net.UDPConn, established bool) {
+// Until the client proves its address is real, it only gets the short handshakeTimeout, and isn't logged yet: a
+// faked address could otherwise flood the logs. A datagram that is too big for the path to the backend is dropped.
+func (session *udpSession) copyToBackend(backendConn *net.UDPConn, established bool, log *slog.Logger) {
 	timeout := handshakeTimeout
 	if established {
 		timeout = idleTimeout
+		log.Info("proxying")
 	}
 
 	timer := time.NewTimer(timeout)
@@ -185,6 +186,7 @@ func (session *udpSession) copyToBackend(backendConn *net.UDPConn, established b
 
 			if !established && session.listener.sentToBackendID(session, datagram) {
 				established = true
+				log.Info("proxying")
 			}
 
 			if established {
@@ -201,8 +203,9 @@ func (session *udpSession) copyToBackend(backendConn *net.UDPConn, established b
 }
 
 // copyToClient sends the backend's datagrams to the client, wherever it is now, until the backend socket is
-// closed. It remembers the connection IDs the backend chooses, to recognize the client by them.
-func (session *udpSession) copyToClient(backendConn *net.UDPConn) {
+// closed. It remembers the connection IDs the backend chooses, to recognize the client by them. The ID the client
+// chose in its first datagram doesn't count, even when the backend reuses it: a faked client knows that one.
+func (session *udpSession) copyToClient(backendConn *net.UDPConn, first []byte) {
 	buffer := make([]byte, maxDatagramSize+1)
 
 	for {
@@ -216,7 +219,7 @@ func (session *udpSession) copyToClient(backendConn *net.UDPConn) {
 			continue
 		}
 
-		if id := quic.SourceConnectionID(buffer[:n]); id != nil {
+		if id := quic.SourceConnectionID(buffer[:n]); id != nil && !quic.HasDestinationID(first, id) {
 			session.listener.addConnectionID(session, id)
 		}
 

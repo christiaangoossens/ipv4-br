@@ -4,13 +4,14 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"net/netip"
 
 	"github.com/christiaangoossens/ipv4-br/internal/backend"
 	"github.com/christiaangoossens/ipv4-br/internal/config"
 )
 
-// frontend is one configured proxy: what its TCP and UDP listeners share to pick and reach a backend. The
-// hostnames and defaultHostname settings are those of config.Proxy.
+// frontend is one configured proxy: what its listeners need to pick and reach a backend. TCP and UDP each get
+// their own, with their own limits. The hostnames and defaultHostname settings are those of config.Proxy.
 type frontend struct {
 	name            string
 	dialer          *backend.Dialer
@@ -19,14 +20,21 @@ type frontend struct {
 	limits          *limiter
 }
 
-// newFrontend builds the frontend for one config entry. The resolver and limits are shared by all of them.
+// newFrontend builds a frontend for one config entry. The resolver is shared by all of them, the limits by all
+// frontends of one protocol.
 func newFrontend(cfg *config.Config, settings config.Proxy, resolver *net.Resolver, limits *limiter) *frontend {
+	var denied []netip.Prefix
+	if cfg.SIIT != nil {
+		denied = append(denied, cfg.SIIT.Prefix)
+	}
+
 	return &frontend{
 		name: settings.Name,
 		dialer: &backend.Dialer{
 			Source:   cfg.ProxySource,
 			Policy:   backend.NewPolicy(settings.Backends),
 			Resolver: resolver,
+			Denied:   denied,
 		},
 		hostnames:       settings.Hostnames,
 		defaultHostname: settings.DefaultHostname,
@@ -34,11 +42,13 @@ func newFrontend(cfg *config.Config, settings config.Proxy, resolver *net.Resolv
 	}
 }
 
-// logDialError logs why connecting to the backend for name failed. Refusals by the policy are only logged at
-// debug level, because anyone can cause them with a DNS record.
+// logDialError logs why connecting to the backend for name failed. Refusals by the policy and DNS errors are only
+// logged at debug level, because anyone can cause them with a DNS record or a name of their own.
 func logDialError(log *slog.Logger, name string, err error) {
-	if errors.Is(err, backend.ErrDenied) || errors.Is(err, backend.ErrNotAllowed) {
-		log.Debug("backend not allowed", "hostname", name, "error", err)
+	var dnsError *net.DNSError
+
+	if errors.Is(err, backend.ErrDenied) || errors.Is(err, backend.ErrNotAllowed) || errors.As(err, &dnsError) {
+		log.Debug("backend not allowed or not found", "hostname", name, "error", err)
 
 		return
 	}

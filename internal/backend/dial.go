@@ -23,6 +23,9 @@ type Dialer struct {
 	Source   netip.Prefix
 	Policy   Policy
 	Resolver *net.Resolver
+
+	// Denied are more prefixes of our own that are never a backend, such as the SIIT prefix.
+	Denied []netip.Prefix
 }
 
 // DialTCP connects to the IPv6 addresses of hostname on port, trying each one the policy allows. Hostname
@@ -96,8 +99,10 @@ func (dialer *Dialer) control(network, address string, socket syscall.RawConn) e
 		return err
 	}
 
-	if dialer.Source.Contains(target.Addr()) {
-		return fmt.Errorf("%w: %v is in our own source prefix", ErrDenied, target.Addr())
+	for _, prefix := range append([]netip.Prefix{dialer.Source}, dialer.Denied...) {
+		if prefix.Contains(target.Addr()) {
+			return fmt.Errorf("%w: %v is in our own prefix %v", ErrDenied, target.Addr(), prefix)
+		}
 	}
 
 	if err := dialer.Policy.Check(target.Addr()); err != nil {

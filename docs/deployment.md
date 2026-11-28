@@ -49,6 +49,8 @@ The proxy doesn't change your network settings. You set up these three things yo
    ip -6 route add local 64:ff9b:1::/96 dev lo
    ```
 
+   This makes every address in the /96 an address of the host. A service that listens on `[::]`, such as SSH, can then be reached on all of them, so firewall the /96 to the replies the proxy expects.
+
 3. **A route for `proxy_source` to this host** in the network your servers are in.
 
 It doesn't matter which starts first: the proxy can bind to addresses that aren't there yet.
@@ -96,9 +98,19 @@ SystemCallFilter=@system-service
 SystemCallArchitectures=native
 MemoryDenyWriteExecute=yes
 LockPersonality=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RemoveIPC=yes
+UMask=0077
 
-# Each connection uses about 6 open files, so keep this at about 6 × max_connections
-LimitNOFILE=65536
+# A TCP connection uses about 6 open files and a UDP one 1, with separate limits for each, so keep this at about
+# 7 × max_connections
+LimitNOFILE=80000
 
 # Leave CPU and memory for everything else on the host
 CPUQuota=200%
@@ -115,9 +127,17 @@ The SIIT-DC translator runs as a second service with its own unit, see [SIIT-DC]
 
 The proxy protects itself a bit:
 
-- It limits the number of connections, in total and per visitor (see `limits` in the [configuration](configuration.md)). A QUIC connection counts as one.
-- Visitors get 5 seconds to send their ClientHello, or the proxy hangs up.
+- It limits the number of connections, in total and per visitor (see `limits` in the [configuration](configuration.md)). A QUIC or DTLS connection counts as one. TCP and UDP each have their own limits, so a UDP flood from faked addresses can't lock out TCP visitors.
+- Visitors get 5 seconds to send their ClientHello, or the proxy hangs up. Once your server has closed its side of a TCP connection, the visitor gets 30 more seconds before the proxy hangs up too.
 - A QUIC connection where the visitor never answers your server ends after 10 seconds. That makes it expensive to fill up the limits with packets from fake addresses, though not impossible. An idle QUIC connection ends after 3 minutes.
 - The proxy doesn't check DTLS cookies, so it can't tell a real DTLS visitor from a fake address. A DTLS connection only ends after 3 minutes without packets from the visitor. The limits and your firewall still apply.
 
 For more protection against floods, also rate-limit new connections in your firewall (for example with nftables), before they reach the proxy. That matters most for QUIC: unlike TCP, UDP has no handshake that proves a visitor's address is real.
+
+The proxy asks for a 4 MB receive buffer on each UDP port, to ride out bursts while it waits for CPU. Linux caps that at `net.core.rmem_max`, which is often only 208 KB, so raise it:
+
+```sh
+sysctl -w net.core.rmem_max=4194304
+```
+
+The proxy logs one line per connection, which journald limits to 10,000 lines per 30 seconds by default, and then drops every line of the service, warnings too. If you expect more connections than that, raise `LogRateLimitBurst=` in the unit, or run with `-log-level warn`.

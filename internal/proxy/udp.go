@@ -19,6 +19,10 @@ const (
 
 	// maxConnectionIDsPerSession caps the connection IDs one backend can claim.
 	maxConnectionIDsPerSession = 4
+
+	// minDTLSHelloSize is the smallest datagram that can start a DTLS session: the record and handshake headers,
+	// and the version and random of the ClientHello (RFC 6347 Section 4).
+	minDTLSHelloSize = 13 + 12 + 2 + 32
 )
 
 // udpListener forwards QUIC and DTLS connections. Each connection is a session, found by the client's address and
@@ -84,7 +88,9 @@ func (listener *udpListener) dispatch(client netip.AddrPort, datagram []byte) {
 	session := listener.find(client, datagram)
 
 	quicInitial := len(datagram) >= quic.MinInitialSize && quic.IsLongHeader(datagram)
-	if session == nil && (quicInitial || clienthello.IsDTLSHandshake(datagram)) {
+	dtlsHello := len(datagram) >= minDTLSHelloSize && clienthello.IsDTLSHandshake(datagram)
+
+	if session == nil && (quicInitial || dtlsHello) {
 		session = listener.start(client)
 	}
 
@@ -102,7 +108,7 @@ func (listener *udpListener) dispatch(client netip.AddrPort, datagram []byte) {
 // start starts a session for client, unless the limits are reached.
 func (listener *udpListener) start(client netip.AddrPort) *udpSession {
 	if !listener.frontend.limits.acquire(client.Addr()) {
-		// Debug, not Info as for TCP: without a handshake, one spoofed datagram would make a log line.
+		// Debug: one spoofed datagram would otherwise make a log line.
 		slog.Debug("connection limit reached", "proxy", listener.frontend.name, "client", client)
 
 		return nil

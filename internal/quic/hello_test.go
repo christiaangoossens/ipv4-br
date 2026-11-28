@@ -184,6 +184,42 @@ func TestHelloCoalesced(t *testing.T) {
 	}
 }
 
+func TestHelloLimitsCoalescedInitials(t *testing.T) {
+	clientHello := quictest.ClientHello("www.example.com")
+	chunk := len(clientHello)/5 + 1
+
+	// The ClientHello in 5 small Initials in one datagram: the last one is padded to make the datagram big enough.
+	var datagram []byte
+
+	for i := range 5 {
+		data := clientHello[i*chunk : min((i+1)*chunk, len(clientHello))]
+		payload := quictest.Crypto(i*chunk, data)
+
+		if i == 4 {
+			payload = quictest.Pad(destinationID, payload)
+		}
+
+		datagram = append(datagram, quictest.Initial(quictest.Version1, destinationID, uint32(i), payload)...)
+	}
+
+	var hello quic.Hello
+
+	if _, done, err := hello.Add(datagram); err != nil || done {
+		t.Errorf("got done %v, %v: the fifth Initial in a datagram should be ignored", done, err)
+	}
+
+	// An Initial to another connection ID is ignored too, so the ClientHello in it doesn't count.
+	otherID := []byte{9, 9, 9, 9, 9, 9, 9, 9}
+	first := quictest.Initial(quictest.Version1, destinationID, 0, quictest.Crypto(0, []byte{}))
+	other := quictest.Initial(quictest.Version1, otherID, 0, quictest.Pad(otherID, quictest.Crypto(0, clientHello)))
+
+	var otherHello quic.Hello
+
+	if _, done, err := otherHello.Add(slices.Concat(first, other)); err != nil || done {
+		t.Errorf("got done %v, %v: an Initial to another connection ID should be ignored", done, err)
+	}
+}
+
 func TestHelloRejects(t *testing.T) {
 	sample := quictest.RFC9001ClientInitial
 

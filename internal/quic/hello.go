@@ -21,6 +21,9 @@ const (
 	frameCrypto     = 0x06
 )
 
+// maxInitialsPerDatagram caps the Initial packets read from one datagram. Real clients send one or two.
+const maxInitialsPerDatagram = 4
+
 // Hello collects the ClientHello from a client's Initial packets. The ClientHello is sent in CRYPTO frames,
 // which can be spread over several packets and arrive in any order.
 type Hello struct {
@@ -39,10 +42,18 @@ func (hello *Hello) Add(datagram []byte) (string, bool, error) {
 		return "", false, err
 	}
 
-	// More Initials can follow in the same datagram. Other packets, such as 0-RTT, end the loop.
-	for {
+	// The first packet opened, so its Destination Connection ID is all there.
+	destinationID := datagram[6 : 6+datagram[5]]
+
+	// More Initials can follow in the same datagram, but only a few: each costs a key derivation. Packets to
+	// another connection ID are ignored (RFC 9000 Section 12.2), and other packets, such as 0-RTT, end the loop.
+	for packets := 1; ; packets++ {
 		if err := hello.addFrames(payload); err != nil {
 			return "", false, err
+		}
+
+		if packets == maxInitialsPerDatagram || !HasDestinationID(rest, destinationID) {
+			break
 		}
 
 		if payload, rest, err = openInitial(rest); err != nil {

@@ -12,9 +12,13 @@ Your servers stay IPv6-only. To make one reachable for IPv4 visitors through the
 
 For HTTP/3, also allow UDP from the proxy's addresses in your server's firewall.
 
-Your server has to choose a connection ID of at least 1 byte, which almost every server does. The proxy uses it to tell real visitors from fake addresses: without one, every QUIC connection ends after 10 seconds.
+Your server has to choose a connection ID of at least 8 bytes, which almost every server does. The proxy uses it to tell real visitors from fake addresses: without one, every QUIC connection ends after 10 seconds, and a shorter one is easy to guess.
 
 If your server lets you, turn off connection migration (the `disable_active_migration` transport parameter; RFC 9000 asks for this when connections can't follow a client to a new address). The proxy can only follow a visitor to a new port, and only while their browser keeps using the same connection ID, as it does when a home router changes the port. It can't follow a move to a new network, or a browser that moves on purpose with a new connection ID. With migration turned off, a visitor who changes networks reconnects right away, instead of waiting for the old connection to time out.
+
+## DTLS
+
+Turn on DTLS cookies in your server, if it has them (a HelloVerifyRequest in DTLS 1.2, or a cookie in the HelloRetryRequest in DTLS 1.3). The proxy passes every packet on, including those from fake addresses, so the cookie is what keeps your server from sending big answers to someone who never asked.
 
 ## Encrypted Client Hello (ECH)
 

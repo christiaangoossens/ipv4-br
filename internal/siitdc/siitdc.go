@@ -6,7 +6,6 @@ import (
 	"context"
 	"log/slog"
 
-	"github.com/christiaangoossens/go-siit"
 	"github.com/christiaangoossens/ipv4-br/internal/config"
 )
 
@@ -24,7 +23,7 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		return err
 	}
 
-	translator, err := siit.NewTranslator(translatorConfig)
+	relay, err := newRelay(translatorConfig, cfg.SIIT.MaxPPS)
 	if err != nil {
 		return err
 	}
@@ -41,5 +40,5 @@ func Run(ctx context.Context, cfg *config.Config) error {
 
 	slog.Info("translating", "tun", cfg.SIIT.Tun, "prefix", cfg.SIIT.Prefix, "mappings", len(translatorConfig.EAMTable))
 
-	return relay(tun, translator, &rateLimit{max: cfg.SIIT.MaxPPS})
+	return relay.run(tun)
 }

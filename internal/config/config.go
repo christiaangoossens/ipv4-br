@@ -27,7 +27,7 @@ type Config struct {
 	// Proxies are the name-based proxies to run.
 	Proxies []Proxy `yaml:"proxies"`
 
-	// Limits caps the connections over all proxies.
+	// Limits caps the connections over all proxies, for TCP and UDP separately.
 	Limits Limits `yaml:"limits"`
 
 	// SIIT optionally runs a stateless translator that gives servers their own IPv4 addresses.
@@ -93,7 +93,7 @@ func Parse(data []byte) (*Config, error) {
 	return &cfg, nil
 }
 
-// TLSListeners lists every TCP address and port this proxy listens on.
+// TLSListeners lists every TCP address and port this proxy listens on for TLS.
 func (proxy Proxy) TLSListeners() []netip.AddrPort {
 	return proxy.listeners(proxy.TLSPorts)
 }

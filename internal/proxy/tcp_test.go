@@ -5,7 +5,9 @@ import (
 	"net"
 	"net/netip"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/christiaangoossens/ipv4-br/internal/backend"
 )
@@ -24,6 +26,84 @@ func startTCP(t *testing.T, frontend *frontend, http bool) string {
 	go (&tcpListener{listener, frontend, http}).serve()
 
 	return listener.Addr().String()
+}
+
+func TestPipeEndsAfterBackendCloses(t *testing.T) {
+	halfCloseTimeout = 100 * time.Millisecond
+	defer func() { halfCloseTimeout = 30 * time.Second }()
+
+	client, clientPeer := tcpPair(t)
+	backendConn, backendPeer := tcpPair(t)
+
+	// The backend closes at once, and the client says nothing more.
+	backendPeer.Close()
+
+	done := make(chan struct{})
+
+	go func() {
+		pipe(client, backendConn)
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Error("pipe still runs after the backend closed and the client stayed silent")
+	}
+
+	clientPeer.Close()
+}
+
+func TestSetUserTimeout(t *testing.T) {
+	client, _ := tcpPair(t)
+
+	if err := setUserTimeout(client); err != nil {
+		t.Fatal(err)
+	}
+
+	socket, _ := client.SyscallConn()
+
+	var (
+		value int
+		err   error
+	)
+
+	socket.Control(func(fd uintptr) {
+		value, err = syscall.GetsockoptInt(int(fd), syscall.IPPROTO_TCP, tcpUserTimeout)
+	})
+
+	if err != nil || value != int(userTimeout.Milliseconds()) {
+		t.Errorf("TCP_USER_TIMEOUT is %d, %v, want %d", value, err, userTimeout.Milliseconds())
+	}
+}
+
+// tcpPair returns both ends of a loopback TCP connection, closed when the test ends.
+func tcpPair(t *testing.T) (*net.TCPConn, *net.TCPConn) {
+	t.Helper()
+
+	listener, err := net.ListenTCP("tcp4", net.TCPAddrFromAddrPort(netip.MustParseAddrPort("127.0.0.1:0")))
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+
+	defer listener.Close()
+
+	dialed, err := net.DialTCP("tcp4", nil, listener.Addr().(*net.TCPAddr))
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+
+	accepted, err := listener.AcceptTCP()
+	if err != nil {
+		t.Fatalf("accept: %v", err)
+	}
+
+	t.Cleanup(func() {
+		dialed.Close()
+		accepted.Close()
+	})
+
+	return dialed, accepted
 }
 
 // newTestFrontend returns a frontend that only allows names below example.com.

@@ -78,6 +78,7 @@ func TestUDPStartsSessionsOnlyForInitials(t *testing.T) {
 		"empty":              {},
 		"short header":       shortHeader(serverID),
 		"Initial under 1200": clientInitials("www.example.com")[0][:1000],
+		"DTLS too short":     dtlsHello(t)[:minDTLSHelloSize-1],
 	} {
 		listener.dispatch(testClient, datagram)
 

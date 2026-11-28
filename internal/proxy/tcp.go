@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"syscall"
 	"time"
 
 	"github.com/christiaangoossens/ipv4-br/internal/clienthello"
@@ -20,6 +21,19 @@ const (
 	// helloReadLimit caps what a client may send before its ClientHello is complete. A 16 KiB hello in
 	// normal records takes a little more than 16 KiB; this leaves room, but not for thousands of tiny records.
 	helloReadLimit = 32 << 10
+)
+
+// halfCloseTimeout is how long a client may keep sending after the backend has closed its side. A variable, so
+// tests can shorten it.
+var halfCloseTimeout = 30 * time.Second
+
+const (
+	// userTimeout ends a connection whose client hasn't acknowledged our data for this long, also when it keeps
+	// its receive window at zero to hold the connection open.
+	userTimeout = 60 * time.Second
+
+	// tcpUserTimeout is TCP_USER_TIMEOUT from linux/tcp.h, which the syscall package lacks.
+	tcpUserTimeout = 18
 )
 
 // alertUnrecognizedName is a fatal unrecognized_name TLS alert (RFC 8446 Section 6), for clients without a
@@ -65,12 +79,19 @@ func (listener *tcpListener) handle(client *net.TCPConn) {
 	log := slog.With("proxy", frontend.name, "client", clientAddr)
 
 	if !frontend.limits.acquire(clientAddr.Addr()) {
-		log.Info("connection limit reached")
+		// Debug, because a flood would otherwise also flood the logs.
+		log.Debug("connection limit reached")
 
 		return
 	}
 
 	defer frontend.limits.release(clientAddr.Addr())
+
+	if err := setUserTimeout(client); err != nil {
+		log.Warn("setting the TCP user timeout", "error", err)
+
+		return
+	}
 
 	read, refusal := clienthello.ReadServerName, alertUnrecognizedName
 	if listener.http {
@@ -133,6 +154,25 @@ func peekName(client *net.TCPConn, read func(io.Reader) (string, error)) (string
 	return serverName, peeked.Bytes(), nil
 }
 
+// setUserTimeout sets userTimeout on conn.
+func setUserTimeout(conn *net.TCPConn) error {
+	socket, err := conn.SyscallConn()
+	if err != nil {
+		return err
+	}
+
+	var optionErr error
+
+	err = socket.Control(func(fd uintptr) {
+		optionErr = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_TCP, tcpUserTimeout, int(userTimeout.Milliseconds()))
+	})
+	if err != nil {
+		return err
+	}
+
+	return optionErr
+}
+
 // pipe copies both directions until both are done. Between two *net.TCPConn, io.Copy uses splice(2), so the
 // data never leaves the kernel.
 func pipe(client, backendConn *net.TCPConn) {
@@ -146,6 +186,9 @@ func pipe(client, backendConn *net.TCPConn) {
 
 	io.Copy(client, backendConn)
 	client.CloseWrite()
+
+	// The backend is done. A client that then stays silent would keep its place in the limits forever.
+	client.SetReadDeadline(time.Now().Add(halfCloseTimeout))
 
 	<-done
 }

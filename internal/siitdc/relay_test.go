@@ -44,19 +44,20 @@ func (tun *fakeTun) Write(packet []byte) (int, error) {
 	return len(packet), nil
 }
 
-func newTestTranslator(t *testing.T) *siit.Translator {
+// newTestRelay returns a relay that maps server to serverIPv6, with at most maxPPS packets per second.
+func newTestRelay(t *testing.T, maxPPS int) *relay {
 	t.Helper()
 
-	translator, err := siit.NewTranslator(siit.Config{
+	relay, err := newRelay(siit.Config{
 		NAT64Prefix:       netip.MustParsePrefix("64:ff9b:1:6449:6:1000::/96"),
 		IPv4RouterAddress: netip.MustParseAddr("198.51.100.1"),
 		EAMTable:          siit.EAMTable{{IPv4Prefix: netip.PrefixFrom(server, 32), IPv6Prefix: netip.PrefixFrom(serverIPv6, 128)}},
-	})
+	}, maxPPS)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	return translator
+	return relay
 }
 
 func TestRelayTranslatesBothWays(t *testing.T) {
@@ -66,7 +67,7 @@ func TestRelayTranslatesBothWays(t *testing.T) {
 		{0x00, 0x01, 0x02},
 	}}
 
-	if err := relay(tun, newTestTranslator(t), &rateLimit{}); err != nil {
+	if err := newTestRelay(t, 0).run(tun); err != nil {
 		t.Fatalf("relay: %v", err)
 	}
 
@@ -85,21 +86,42 @@ func TestRelayTranslatesBothWays(t *testing.T) {
 
 func TestRelayAnswersWithICMPErrors(t *testing.T) {
 	// A packet whose TTL runs out in the translator gets a Time Exceeded back, to its sender.
-	tun := &fakeTun{reads: [][]byte{udpPacket(t, client, server, 1)}}
+	tun := &fakeTun{reads: [][]byte{udpPacket(t, client, server, 1), udpPacket(t, client, server, 1)}}
 
-	if err := relay(tun, newTestTranslator(t), &rateLimit{}); err != nil {
+	relay := newTestRelay(t, 0)
+	relay.replies.max = 1
+
+	if err := relay.run(tun); err != nil {
 		t.Fatalf("relay: %v", err)
 	}
 
+	// The second error is over the limit of 1 per second.
 	if len(tun.writes) != 1 || tun.writes[0].Version() != 4 || tun.writes[0].Dst() != client {
-		t.Errorf("got %v, want an ICMP error to %v", tun.writes, client)
+		t.Errorf("got %v, want one ICMP error to %v", tun.writes, client)
+	}
+}
+
+func TestRelayDropsFakedSources(t *testing.T) {
+	tun := &fakeTun{reads: [][]byte{
+		// From the internet, but from a server's own IPv4 address: it would arrive with the server's IPv6 address.
+		udpPacket(t, server, server, 64),
+		// From inside, but from the SIIT prefix: it would leave with any IPv4 source the sender likes.
+		udpPacket(t, clientIPv6, clientIPv6, 64),
+	}}
+
+	if err := newTestRelay(t, 0).run(tun); err != nil {
+		t.Fatalf("relay: %v", err)
+	}
+
+	if len(tun.writes) != 0 {
+		t.Errorf("wrote %v, want nothing", tun.writes)
 	}
 }
 
 func TestRelayRateLimit(t *testing.T) {
 	tun := &fakeTun{reads: [][]byte{udpPacket(t, client, server, 64), udpPacket(t, client, server, 64)}}
 
-	if err := relay(tun, newTestTranslator(t), &rateLimit{max: 1}); err != nil {
+	if err := newTestRelay(t, 1).run(tun); err != nil {
 		t.Fatalf("relay: %v", err)
 	}
 

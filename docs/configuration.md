@@ -37,7 +37,7 @@ proxies:
     # Optional: the name to use when a visitor doesn't send one
     default_hostname: mail.example.com
 
-# Optional: connection limits, shown here with their defaults
+# Optional: connection limits, shown here with their defaults. TCP and UDP each get these limits.
 limits:
   max_connections: 10000
   # Per IPv4 address. Everyone behind the same home router or carrier NAT shares one address.
@@ -53,7 +53,7 @@ siit:
   router: 198.51.100.1
   # Optional: the largest IPv6 packet the translator sends, at least 1280 (the default)
   mtu: 1280
-  # Optional: packets per second over all mappings; no cap when left out
+  # Optional: packets per second over all mappings, in both directions; no cap when left out
   max_pps: 200000
   # IPv4 address or prefix: IPv6 address or prefix of the same size or larger
   mappings:
@@ -81,10 +81,12 @@ The proxy only accepts real hostnames. A visitor gets a TLS error (`unrecognized
 
 Over QUIC, the proxy doesn't answer such a visitor at all. Browsers then use TLS over TCP, as they do on networks that block QUIC.
 
+`hostnames` decides where a connection goes, but it isn't access control: it only looks at the first name a visitor sends. Once connected, a visitor can ask your server for other websites it hosts. Without `hostnames`, anyone who can create a DNS record can send visitors to any address in `backends`, on the proxy's ports, so keep `backends` narrow.
+
 ## Command-line options
 
 - `-config`: where the config file is.
-- `-run`: which part to run, `all` (the default) or `proxy`. This lets you give each part its own systemd service.
+- `-run`: which part to run, `all` (the default), `proxy` or `siit`. This lets you give each part its own systemd service.
 - `-log-level`: how much to log: `debug`, `info` (the default), `warn` or `error`.
 
   At `info`, every connection is logged with the visitor's address, the website name and the server it went to. If you'd rather not keep that, use `error`.

@@ -37,25 +37,36 @@ Name=siit0
 ConfigureWithoutCarrier=yes
 LinkLocalAddressing=no
 
-# Every mapped IPv4 address or prefix, with an MTU of 1260
+# Every mapped IPv4 address or prefix, with an MTU of 1252
 [Route]
 Destination=198.51.100.10/32
-MTUBytes=1260
+MTUBytes=1252
 
 [Route]
 Destination=198.51.100.128/28
-MTUBytes=1260
+MTUBytes=1252
 
 # The SIIT prefix
 [Route]
 Destination=64:ff9b:1:0:0:1::/96
 ```
 
-In your network, announce the mapped IPv4 addresses to the internet, and route the SIIT prefix to this host. If your routing daemon installs the routes instead, set the same MTU there (in Bird: `krt_mtu = 1260`).
+In your network, announce the mapped IPv4 addresses to the internet, and route the SIIT prefix to this host. If your routing daemon installs the routes instead, set the same MTU there (in Bird: `krt_mtu = 1252`).
 
-### Why 1260 and 1280
+The tun device holds only 500 packets while the translator waits for CPU, so give it room for bursts with a `.link` file:
 
-An IPv6 packet is 20 bytes bigger than the same IPv4 packet, and the translator never splits packets. So the IPv4 routes into the tun device have an MTU of 1260: every translated packet then fits in 1280 bytes, which every IPv6 network must carry. You don't need to know anything about the networks of your servers.
+```ini
+# /etc/systemd/network/siit0.link
+[Match]
+OriginalName=siit0
+
+[Link]
+TransmitQueueLength=5000
+```
+
+### Why 1252 and 1280
+
+An IPv6 packet is 20 bytes bigger than the same IPv4 packet, and a piece of a fragmented packet another 8 bytes, for the IPv6 fragment header. The translator never splits packets itself. So the IPv4 routes into the tun device have an MTU of 1252: every translated packet then fits in 1280 bytes, which every IPv6 network must carry. You don't need to know anything about the networks of your servers.
 
 The MTU goes on the IPv4 routes, not on the device: Linux turns IPv6 off on a device with an MTU below 1280.
 
@@ -83,6 +94,8 @@ After=network-online.target
 User=ipv4-br
 ExecStart=/usr/local/bin/ipv4-br -config /etc/ipv4-br/config.yaml -run siit
 Restart=always
+# Wait a little between tries, in case siit0 doesn't exist yet at boot
+RestartSec=2s
 
 CapabilityBoundingSet=
 NoNewPrivileges=yes
@@ -95,15 +108,26 @@ ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
 RestrictNamespaces=yes
-RestrictAddressFamilies=AF_INET AF_INET6
+# The translator opens no network sockets at all, only the tun device
+RestrictAddressFamilies=none
 SystemCallFilter=@system-service
 SystemCallArchitectures=native
 MemoryDenyWriteExecute=yes
 LockPersonality=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RemoveIPC=yes
+UMask=0077
 
-# Leave CPU for everything else on the host
+# Leave CPU and memory for everything else on the host
 CPUQuota=200%
 CPUWeight=50
+MemoryMax=256M
 
 [Install]
 WantedBy=multi-user.target
@@ -111,7 +135,8 @@ WantedBy=multi-user.target
 
 ## Things to know
 
-- **Floods:** `max_pps` caps the packets per second over all mappings, so a flood can't take all the CPU. To keep one flooded address from crowding out the others, also limit per address in your firewall, for example with an nftables meter: `oifname "siit0" meter siit-flood { ip daddr limit rate over 20000/second } drop`.
+- **Floods:** `max_pps` caps the packets per second over all mappings, in both directions, so a flood can't take all the CPU. A flood toward one server also slows down your servers' answers then. To keep one flooded address from crowding out the others, also limit per address in your firewall, for example with an nftables meter: `oifname "siit0" meter siit-flood { ip daddr limit rate over 20000/second } drop`.
+- **Faked addresses:** the translator drops IPv4 packets that claim to come from one of your mapped addresses, and IPv6 packets that claim to come from the SIIT prefix. Also filter at the edge of your network: drop IPv4 packets from the internet with your own addresses as the source (BCP 38), and only let packets into `siit0` from the interfaces they should come from. Treat the SIIT prefix like the internet in your servers' ACLs, never as a trusted internal network (RFC 7755 Section 5.1).
 - **Mail:** give a mail server a mapped address for port 25, and set the reverse DNS (PTR) and SPF records of that address.
-- **Reaching a mapped server from inside your network:** use its IPv6 address, never its address in the SIIT prefix. The translator doesn't send packets back into itself (hairpinning, RFC 7757 Section 4), so that path doesn't work.
+- **Reaching a mapped server from inside your network:** use its IPv6 address, never its address in the SIIT prefix. go-siit doesn't support hairpinning (RFC 7757 Section 4.2), so the server would answer from its real IPv6 address and the connection would fail.
 - **`router`** is this host's own IPv4 address. It's the sender of the ICMP errors the translator makes, so a traceroute shows which host translated. It must not be inside a mapping.

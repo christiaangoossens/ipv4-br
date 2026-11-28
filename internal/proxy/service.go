@@ -39,15 +39,18 @@ func Run(ctx context.Context, cfg *config.Config) error {
 
 // listenAll opens the listeners of every proxy. On an error, it closes the ones it already opened.
 func listenAll(ctx context.Context, cfg *config.Config) ([]listener, error) {
-	limits := newLimiter(cfg.Limits.MaxConnections, cfg.Limits.MaxPerClient)
+	// UDP has its own limits: faked source addresses can fill them, but must not lock out TCP clients.
+	tcpLimits := newLimiter(cfg.Limits.MaxConnections, cfg.Limits.MaxPerClient)
+	udpLimits := newLimiter(cfg.Limits.MaxConnections, cfg.Limits.MaxPerClient)
 	resolver := backend.NewResolver(cfg.Resolver)
 
 	var listeners []listener
 
 	for _, settings := range cfg.Proxies {
-		frontend := newFrontend(cfg, settings, resolver, limits)
+		tcpFrontend := newFrontend(cfg, settings, resolver, tcpLimits)
+		udpFrontend := newFrontend(cfg, settings, resolver, udpLimits)
 
-		opened, err := listenFrontend(ctx, frontend, settings)
+		opened, err := listenFrontend(ctx, tcpFrontend, udpFrontend, settings)
 		listeners = append(listeners, opened...)
 
 		if err != nil {
@@ -60,8 +63,9 @@ func listenAll(ctx context.Context, cfg *config.Config) ([]listener, error) {
 	return listeners, nil
 }
 
-// listenFrontend opens the listeners of one proxy. On an error, it returns the ones it opened.
-func listenFrontend(ctx context.Context, frontend *frontend, settings config.Proxy) ([]listener, error) {
+// listenFrontend opens the listeners of one proxy, with tcpFrontend for TCP and udpFrontend for UDP. On an error,
+// it returns the ones it opened.
+func listenFrontend(ctx context.Context, tcpFrontend, udpFrontend *frontend, settings config.Proxy) ([]listener, error) {
 	var listeners []listener
 
 	for _, address := range settings.TLSListeners() {
@@ -70,8 +74,8 @@ func listenFrontend(ctx context.Context, frontend *frontend, settings config.Pro
 			return listeners, err
 		}
 
-		slog.Info("listening", "proxy", frontend.name, "protocol", "tls", "address", address)
-		listeners = append(listeners, &tcpListener{tcp, frontend, false})
+		slog.Info("listening", "proxy", tcpFrontend.name, "protocol", "tls", "address", address)
+		listeners = append(listeners, &tcpListener{tcp, tcpFrontend, false})
 	}
 
 	for _, address := range settings.HTTPListeners() {
@@ -80,8 +84,8 @@ func listenFrontend(ctx context.Context, frontend *frontend, settings config.Pro
 			return listeners, err
 		}
 
-		slog.Info("listening", "proxy", frontend.name, "protocol", "http", "address", address)
-		listeners = append(listeners, &tcpListener{tcp, frontend, true})
+		slog.Info("listening", "proxy", tcpFrontend.name, "protocol", "http", "address", address)
+		listeners = append(listeners, &tcpListener{tcp, tcpFrontend, true})
 	}
 
 	for _, address := range settings.UDPListeners() {
@@ -90,8 +94,8 @@ func listenFrontend(ctx context.Context, frontend *frontend, settings config.Pro
 			return listeners, err
 		}
 
-		slog.Info("listening", "proxy", frontend.name, "protocol", "quic+dtls", "address", address)
-		listeners = append(listeners, newUDPListener(frontend, udp))
+		slog.Info("listening", "proxy", udpFrontend.name, "protocol", "quic+dtls", "address", address)
+		listeners = append(listeners, newUDPListener(udpFrontend, udp))
 	}
 
 	return listeners, nil

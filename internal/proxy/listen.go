@@ -7,6 +7,9 @@ import (
 	"syscall"
 )
 
+// udpReadBuffer is the receive buffer of a UDP listener: about 3,000 datagrams of 1,200 bytes.
+const udpReadBuffer = 4 << 20
+
 // listenTCP listens on address. It may start before the address is on the loopback interface.
 func listenTCP(ctx context.Context, address netip.AddrPort) (*net.TCPListener, error) {
 	config := net.ListenConfig{Control: setFreebind}
@@ -28,7 +31,11 @@ func listenUDP(ctx context.Context, address netip.AddrPort) (*net.UDPConn, error
 		return nil, err
 	}
 
-	return conn.(*net.UDPConn), nil
+	// Room for bursts while the process waits for CPU. The kernel caps it at net.core.rmem_max.
+	udp := conn.(*net.UDPConn)
+	udp.SetReadBuffer(udpReadBuffer)
+
+	return udp, nil
 }
 
 // setFreebind lets the socket bind to an address that is not (yet) assigned to this machine.

@@ -37,12 +37,14 @@ func TestDialRefuses(t *testing.T) {
 		name    string
 		answer  string
 		source  string
+		denied  string
 		client  string
 		wantErr error
 	}{
-		{"name resolves to loopback", "::1", "", "192.0.2.1:50000", ErrDenied},
-		{"name resolves into own source prefix", "2001:db8:ffff::c000:201", "2001:db8:ffff::/96", "192.0.2.1:50000", ErrDenied},
-		{"IPv6 client", "2001:db8::1", "", "[2001:db8::2]:50000", ErrNotIPv4Client},
+		{"name resolves to loopback", "::1", "", "", "192.0.2.1:50000", ErrDenied},
+		{"name resolves into own source prefix", "2001:db8:ffff::c000:201", "2001:db8:ffff::/96", "", "192.0.2.1:50000", ErrDenied},
+		{"name resolves into a denied prefix", "2001:db8:eeee::c000:201", "", "2001:db8:eeee::/96", "192.0.2.1:50000", ErrDenied},
+		{"IPv6 client", "2001:db8::1", "", "", "[2001:db8::2]:50000", ErrNotIPv4Client},
 	}
 
 	for _, test := range tests {
@@ -51,6 +53,10 @@ func TestDialRefuses(t *testing.T) {
 				dialer := newTestDialer(t, test.answer)
 				if test.source != "" {
 					dialer.Source = netip.MustParsePrefix(test.source)
+				}
+
+				if test.denied != "" {
+					dialer.Denied = []netip.Prefix{netip.MustParsePrefix(test.denied)}
 				}
 
 				_, err := dial(dialer, context.Background(), "www.example.com", netip.MustParseAddrPort(test.client), 443)
