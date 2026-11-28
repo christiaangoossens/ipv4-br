@@ -1,9 +1,12 @@
 package siitdc
 
 import (
+	"bytes"
+	"log/slog"
 	"net"
 	"net/netip"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/christiaangoossens/go-siit"
@@ -130,6 +133,35 @@ func TestRelayDropsFakedSources(t *testing.T) {
 
 	if relay.stats.spoofed.Load() != 2 {
 		t.Errorf("counted %d spoofed packets, want 2", relay.stats.spoofed.Load())
+	}
+}
+
+func TestRelayLogsZeroChecksums(t *testing.T) {
+	var logs bytes.Buffer
+
+	defaultLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(defaultLogger) })
+
+	// IPv6 forbids a UDP checksum of zero. The checksum is at byte 6 of the UDP header, after the 40-byte IPv6 header.
+	packet := udpPacket(t, serverIPv6, clientIPv6, 64)
+	packet[46], packet[47] = 0, 0
+
+	// Only the first one fits in the limit of one logged drop per second.
+	tun := &fakeTun{reads: [][]byte{packet, packet}}
+
+	relay := newTestRelay(t, 0)
+
+	if err := relay.run(tun); err != nil {
+		t.Fatalf("relay: %v", err)
+	}
+
+	if relay.stats.dropped.Load() != 2 {
+		t.Errorf("counted %d dropped packets, want 2", relay.stats.dropped.Load())
+	}
+
+	if lines := strings.Count(logs.String(), "UDP checksum is zero"); lines != 1 {
+		t.Errorf("logged %d zero checksums, want 1:\n%s", lines, logs.String())
 	}
 }
 

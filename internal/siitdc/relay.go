@@ -18,6 +18,9 @@ const (
 	// maxRepliesPerSecond caps the ICMP errors the translator sends, so they can't be aimed at someone else with
 	// faked packets.
 	maxRepliesPerSecond = 1000
+
+	// maxLoggedDropsPerSecond caps the dropped packets logged at info level, so a flood can't flood the logs.
+	maxLoggedDropsPerSecond = 1
 )
 
 // relay translates the packets on a tun device. Both IP versions use the same device: the kernel routes the
@@ -31,8 +34,9 @@ type relay struct {
 	// prefix is where the IPv4 internet appears in IPv6. A server never sends from it.
 	prefix netip.Prefix
 
-	limit   rateLimit
-	replies rateLimit
+	limit       rateLimit
+	replies     rateLimit
+	loggedDrops rateLimit
 
 	stats stats
 }
@@ -45,10 +49,11 @@ func newRelay(config siit.Config, maxPPS int) (*relay, error) {
 	}
 
 	relay := &relay{
-		translator: translator,
-		prefix:     config.NAT64Prefix,
-		limit:      rateLimit{max: maxPPS},
-		replies:    rateLimit{max: maxRepliesPerSecond},
+		translator:  translator,
+		prefix:      config.NAT64Prefix,
+		limit:       rateLimit{max: maxPPS},
+		replies:     rateLimit{max: maxRepliesPerSecond},
+		loggedDrops: rateLimit{max: maxLoggedDropsPerSecond},
 	}
 
 	for _, entry := range config.EAMTable {
@@ -139,8 +144,8 @@ func (relay *relay) translate(packet []byte) siit.Packet {
 	}
 
 	if err != nil {
-		slog.Debug("dropping packet", "error", err)
 		relay.stats.dropped.Add(1)
+		relay.logDrop(err)
 
 		return nil
 	}
@@ -148,6 +153,26 @@ func (relay *relay) translate(packet []byte) siit.Packet {
 	relay.stats.translated.Add(1)
 
 	return translated
+}
+
+// logDrop logs why a packet was dropped. The RFCs ask to log two kinds, so those are logged at info level:
+//   - UDP with a zero checksum (RFC 7915 Section 4.5, RFC 8200 Section 8.1: "IPv6 receivers must discard UDP
+//     packets containing a zero checksum and should log the error."). The error names the addresses and ports.
+//   - An IPv6 fragment followed by an extension header (RFC 7915 Section 5.1.1: "the packet SHOULD be dropped and
+//     logged"), which go-siit reports as an unsupported protocol.
+//
+// Anyone can send those, so at most maxLoggedDropsPerSecond are logged, and the statistics count the rest. Other
+// drops are only logged at debug level.
+func (relay *relay) logDrop(err error) {
+	if !errors.Is(err, siit.ErrZeroUDPChecksum) && !errors.Is(err, siit.ErrUnsupportedProtocol) {
+		slog.Debug("dropping packet", "error", err)
+
+		return
+	}
+
+	if relay.loggedDrops.allow(time.Now()) {
+		slog.Info("dropping packet", "error", err)
+	}
 }
 
 // isMapped reports whether address is the IPv4 address of a server.
