@@ -61,6 +61,7 @@ You can run the proxy on several hosts with the same listen address (anycast), b
 
 - **Give each host its own `proxy_source`**, and route it to that host. That way, replies from your servers always go back to the host that holds the connection. The rest of the config can be identical.
 - **A connection stays on the host it started on**, as long as the routing doesn't change. If it does change halfway through, the connection breaks and the visitor has to reconnect. That's true for any anycast service.
+- **Stop announcing when ipv4-br stops**, or a host with a crashed proxy keeps attracting traffic. [Announcing with Bird](bird.md) shows how.
 
 ## Running it with systemd
 

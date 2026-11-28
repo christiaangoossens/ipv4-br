@@ -38,6 +38,7 @@ CGO_ENABLED=0 go build -trimpath
 - [Deployment](docs/deployment.md): how it works, and how to set up the host and systemd.
 - [Configuration](docs/configuration.md): every option, with examples.
 - [Backend requirements](docs/backends.md): what your servers need to be reachable over IPv4.
+- [Announcing with Bird](docs/bird.md): announcing the addresses, and withdrawing them when ipv4-br stops.
 
 ## Development
 
