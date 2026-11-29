@@ -146,6 +146,8 @@ Use `snat to` with X, not `masquerade`: masquerade picks the address of the outg
 - Only the NAT66 box knows which host used P at a given moment: ipv4-br only sees X. For abuse reports, log the box's connections, for example with `conntrack -E -f ipv6`.
 - Throughput is that of ipv4-br's translator; the NAT66 box adds nothing measurable (see [Throughput](#things-to-know)).
 
+**About NAT66:** NAT in IPv6 is generally discouraged ([RFC 4864](https://www.rfc-editor.org/rfc/rfc4864), [RFC 5902](https://www.rfc-editor.org/rfc/rfc5902)), because IPv6 has enough addresses to reach every host directly. Here, the rule only touches traffic to the IPv4 internet: native IPv6 keeps its public addresses. IPv4 traffic needs a shared address anyway, and a standard NAT64 ([RFC 6146](https://www.rfc-editor.org/rfc/rfc6146)) shares it the same way, with a connection table. Pattern B does that sharing on the IPv6 side, before ipv4-br translates. One difference: Linux's NAT doesn't promise the port behaviour RFC 6146 asks for, so some peer-to-peer apps may work less well than through a NAT64.
+
 ## Pattern C: Edge Relay
 
 Some devices can't do IPv6 at all: an old appliance, a licence server, an app that only opens IPv4 sockets. An Edge Relay ([RFC 7756](https://www.rfc-editor.org/rfc/rfc7756), "SIIT-DC: Dual Translation Mode") gives such a device a real public IPv4 address across your IPv6-only network. It is a second translator, next to the device, that undoes what ipv4-br does. Nothing is NATed, and neither translator keeps a connection table.
