@@ -142,6 +142,25 @@ func TestRelayDropsFakedSources(t *testing.T) {
 	}
 }
 
+func TestRelayDropsUnmappedSources(t *testing.T) {
+	// An IPv6 host without a mapping has no IPv4 address to leave with, so it can't reach the IPv4 internet.
+	tun := &fakeTun{reads: [][]byte{udpPacket(t, netip.MustParseAddr("2001:db8::2"), clientIPv6, 64)}}
+
+	relay := newTestRelay(t, 0)
+
+	if err := relay.run(tun); err != nil {
+		t.Fatalf("relay: %v", err)
+	}
+
+	if len(tun.writes) != 0 {
+		t.Errorf("wrote %v, want nothing", tun.writes)
+	}
+
+	if relay.stats.dropped[ipv6ToIPv4].Load() != 1 {
+		t.Errorf("counted %d dropped packets, want 1 from IPv6", relay.stats.dropped.total())
+	}
+}
+
 func TestRelayLogsZeroChecksums(t *testing.T) {
 	var logs bytes.Buffer
 

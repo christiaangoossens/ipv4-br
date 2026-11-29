@@ -20,6 +20,7 @@ exec unshare $namespaces sh -euc '
 	ip addr add 192.0.2.1/32 dev lo
 	ip addr add 192.0.2.100/32 dev lo
 	ip -6 addr add 2001:db8::1/128 dev lo nodad
+	ip -6 addr add 2001:db8:bbbb:64::5/128 dev lo nodad
 	ip -6 route add local 64:ff9b:1:6449:6:2001::/96 dev lo
 
 	# The SIIT translator: the mapped IPv4 address and the SIIT prefix go into its tun device. The 1252 MTU is on the
@@ -27,6 +28,7 @@ exec unshare $namespaces sh -euc '
 	ip tuntap add dev siit0 mode tun multi_queue
 	ip link set siit0 mtu 1280 up
 	ip route add 198.51.100.10/32 dev siit0 mtu 1252
+	ip route add 198.51.100.128/28 dev siit0 mtu 1252
 	ip -6 route add 64:ff9b:1:6449:6:1000::/96 dev siit0
 
 	hosts=$(mktemp)
