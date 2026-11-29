@@ -57,7 +57,7 @@ jobs:
     - name: Install iproute2 and the outbound test's tools
       env:
         DEBIAN_FRONTEND: noninteractive
-      run: apt-get update && apt-get install -y --no-install-recommends ca-certificates iproute2 nftables socat iperf3 iputils-ping
+      run: apt-get update && apt-get install -y --no-install-recommends ca-certificates iproute2 nftables socat iperf3 iputils-ping procps
 
     - name: Checkout code
       uses: actions/checkout@v7

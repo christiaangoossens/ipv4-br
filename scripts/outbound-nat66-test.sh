@@ -1,7 +1,7 @@
 #!/bin/sh
 # Tests outbound IPv4 through NAT66 and the SIIT-DC translator (docs/outbound.md, Pattern B), in throwaway network
 # namespaces. It needs no root, but the kernel must allow unprivileged user namespaces. It uses go, ip, nft, ping,
-# socat and iperf3.
+# sysctl, socat and iperf3.
 #
 #   client ── nat66 ── border relay (ipv4-br) ── IPv4 server
 #
