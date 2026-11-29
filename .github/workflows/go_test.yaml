@@ -54,10 +54,10 @@ jobs:
       options: --privileged
 
     steps:
-    - name: Install iproute2
+    - name: Install iproute2 and the outbound test's tools
       env:
         DEBIAN_FRONTEND: noninteractive
-      run: apt-get update && apt-get install -y --no-install-recommends ca-certificates iproute2
+      run: apt-get update && apt-get install -y --no-install-recommends ca-certificates iproute2 nftables socat iperf3 iputils-ping
 
     - name: Checkout code
       uses: actions/checkout@v7
@@ -69,6 +69,9 @@ jobs:
 
     - name: Integration tests
       run: ./scripts/integration-test.sh
+
+    - name: Outbound test through NAT66
+      run: ./scripts/outbound-nat66-test.sh
 
   build:
     name: Build and upload binary for amd64
